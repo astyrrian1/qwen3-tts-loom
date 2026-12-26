@@ -1856,3 +1856,5 @@ void qwen_tts_voice_upload_base(
       work, streams, loom::command::base(w37), loom::command::base(b37),
       conditioning);
 }
+
+#include "commands_06b.cxx"

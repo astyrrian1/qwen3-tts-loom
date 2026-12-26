@@ -37,12 +37,16 @@ SpeechPrepareValue speech_prepare_v2(ConstBytes directory,
   (void)directory;
   (void)options;
   int c0 = 0;
-  ConstBytes prefill_root =
-      loom::buffer::root(loom::buffer::constant("qwen_tts_prefill"));
-  ConstBytes predictor_root =
-      loom::buffer::root(loom::buffer::constant("qwen_tts_predictor"));
-  ConstBytes talker_root =
-      loom::buffer::root(loom::buffer::constant("qwen_tts_talker"));
+  int model_size = loom::index::cast<int>(tts_model_size);
+  ConstBytes prefill_root = model_size == 1
+      ? loom::buffer::root(loom::buffer::constant("qwen_tts_prefill_06b"))
+      : loom::buffer::root(loom::buffer::constant("qwen_tts_prefill"));
+  ConstBytes predictor_root = model_size == 1
+      ? loom::buffer::root(loom::buffer::constant("qwen_tts_predictor_06b"))
+      : loom::buffer::root(loom::buffer::constant("qwen_tts_predictor"));
+  ConstBytes talker_root = model_size == 1
+      ? loom::buffer::root(loom::buffer::constant("qwen_tts_talker_06b"))
+      : loom::buffer::root(loom::buffer::constant("qwen_tts_talker"));
   ConstBytes decode_root =
       loom::buffer::root(loom::buffer::constant("qwen_tts_decode"));
   ConstBytes upload_root =

@@ -32,6 +32,11 @@
       "kind": "hf",
       "repository": "Qwen/Qwen3-ASR-1.7B-hf",
       "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3"
+    },
+    "checkpoint_custom_06b": {
+      "kind": "hf",
+      "repository": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+      "revision": "85e237c12c027371202489a0ec509ded67b5e4b5"
     }
   },
   "programs": {
@@ -74,7 +79,8 @@
             "program/model/linear.cxx",
             "program/model/model_math.h",
             "program/model/model.h",
-            "program/model/base.cxx"
+            "program/model/base.cxx",
+            "program/model/commands_06b.cxx"
           ]
         }
       ]
@@ -312,6 +318,116 @@
           }
         }
       }
+    },
+    "custom-0.6b": {
+      "description": "Qwen3-TTS-12Hz-0.6B-CustomVoice BF16 checkpoint with nine stock timbres for low-latency streaming speech.",
+      "services": {
+        "speech": {
+          "programs": [
+            "source"
+          ],
+          "config": {
+            "tts.variant_type": 0,
+            "tts.model_size": 1
+          },
+          "parameters": {
+            "model": {
+              "files": [
+                {
+                  "path": "parameter_06b/model.safetensors",
+                  "origin": "@checkpoint_custom_06b/model.safetensors",
+                  "format": "safetensors"
+                },
+                {
+                  "path": "parameter_06b/speech_tokenizer.safetensors",
+                  "origin": "@checkpoint_custom_06b/speech_tokenizer/model.safetensors",
+                  "format": "safetensors"
+                }
+              ]
+            }
+          },
+          "tokenizers": {
+            "text": {
+              "path": "tokenizer.json",
+              "origin": {
+                "kind": "hf",
+                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
+                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
+                "path": "tokenizer.json"
+              },
+              "format": "huggingface-json"
+            }
+          },
+          "voices": {
+            "serena": {
+              "file": {
+                "path": "voice/custom/serena.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "vivian": {
+              "file": {
+                "path": "voice/custom/vivian.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "uncle_fu": {
+              "file": {
+                "path": "voice/custom/uncle_fu.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "ryan": {
+              "file": {
+                "path": "voice/custom/ryan.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "aiden": {
+              "file": {
+                "path": "voice/custom/aiden.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "ono_anna": {
+              "file": {
+                "path": "voice/custom/ono_anna.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "sohee": {
+              "file": {
+                "path": "voice/custom/sohee.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "eric": {
+              "file": {
+                "path": "voice/custom/eric.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "dylan": {
+              "file": {
+                "path": "voice/custom/dylan.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "vivian-zh": {
+              "file": {
+                "path": "voice/custom/vivian-zh.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "ryan-zh": {
+              "file": {
+                "path": "voice/custom/ryan-zh.wav"
+              },
+              "content_type": "audio/wav"
+            }
+          }
+        }
+      }
     }
   },
   "presets": {
@@ -375,6 +491,27 @@
       },
       "workload": {
         "description": "English companion-style utterance cloned from the registered Base reference recording (x-vector mode; ABI 2 upload carries audio only)."
+      }
+    },
+    "custom-0.6b": {
+      "service": "speech",
+      "variant": "custom-0.6b",
+      "programs": "source",
+      "execution": {
+        "pending_requests": 4
+      },
+      "memory": {
+        "weights_bytes": 2515000000,
+        "workload": "Original BF16 talker and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
+      },
+      "request": {
+        "input": "Yeah, sure, that'll definitely work.",
+        "voice": "ryan",
+        "instructions": "Dry, sarcastic and a little smug.",
+        "response_format": "pcm"
+      },
+      "workload": {
+        "description": "English companion-style utterance with a stock CustomVoice timbre and style instruction."
       }
     }
   }
