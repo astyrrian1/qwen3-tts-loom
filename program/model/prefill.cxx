@@ -716,8 +716,9 @@ template <int VocabN, bool TalkerMode>
 
 // gfx11 wave32 256-thread (8-wave) register-resident top-K sampler core.
 // Predictor (VocabN=2048) holds 8 logits/thread in VGPRs; Talker (VocabN=3072)
-// holds 12 logits/thread in VGPRs plus an O(frame) LDS seen-flag table for
-// repetition penalty. Produces bit-exact token IDs vs sampling_fallback_core.
+// holds 12 logits/thread in VGPRs plus a fixed VocabN-entry LDS seen-flag
+// table (12 KB for Talker) initialized in O(VocabN/lanes + frame) (0 spills,
+// 100% occupancy). Produces bit-exact token IDs vs sampling_fallback_core.
 template <int VocabN, bool TalkerMode>
 [[loom::inline]] void sampling_wave_core(
     loom::type::buffer<int> history_buf, Offset history_off,

@@ -850,24 +850,9 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
 
 // Pre-conv 512 -> 1024, k3 (scale 1).
 TTS_CONV_KERNEL(tts_codec_pre_conv, 512, 1024, 3, 1, 1, true, 1)
-// decoder.0: 1024 -> 1536, k7 (scale 4).
-TTS_CONV_KERNEL(tts_codec_dec0, 1024, 1536, 7, 1, 1, true, 4)
 // ConvNeXt depthwise k7 at scale 2 and 4.
 TTS_CONV_KERNEL(tts_codec_cn2_dw, 1024, 1024, 7, 1, 1024, true, 2)
 TTS_CONV_KERNEL(tts_codec_cn_dw, 1024, 1024, 7, 1, 1024, true, 4)
-// Decoder residual units: conv1 k7 dilated and conv2 k1.
-TTS_CONV_KERNEL(tts_codec_b1_r_d1_c1, 768, 768, 7, 1, 1, true, 32)
-TTS_CONV_KERNEL(tts_codec_b1_r_d3_c1, 768, 768, 7, 3, 1, true, 32)
-TTS_CONV_KERNEL(tts_codec_b1_r_d9_c1, 768, 768, 7, 9, 1, true, 32)
-TTS_CONV_KERNEL(tts_codec_b2_r_d1_c1, 384, 384, 7, 1, 1, true, 160)
-TTS_CONV_KERNEL(tts_codec_b2_r_d3_c1, 384, 384, 7, 3, 1, true, 160)
-TTS_CONV_KERNEL(tts_codec_b2_r_d9_c1, 384, 384, 7, 9, 1, true, 160)
-TTS_CONV_KERNEL(tts_codec_b3_r_d1_c1, 192, 192, 7, 1, 1, true, 640)
-TTS_CONV_KERNEL(tts_codec_b3_r_d3_c1, 192, 192, 7, 3, 1, true, 640)
-TTS_CONV_KERNEL(tts_codec_b3_r_d9_c1, 192, 192, 7, 9, 1, true, 640)
-TTS_CONV_KERNEL(tts_codec_b4_r_d1_c1, 96, 96, 7, 1, 1, true, 1920)
-TTS_CONV_KERNEL(tts_codec_b4_r_d3_c1, 96, 96, 7, 3, 1, true, 1920)
-TTS_CONV_KERNEL(tts_codec_b4_r_d9_c1, 96, 96, 7, 9, 1, true, 1920)
 // Pointwise conv2 kernels for the residual units.
 TTS_CONV_KERNEL(tts_codec_b1_r_c2, 768, 768, 1, 1, 1, true, 32)
 TTS_CONV_KERNEL(tts_codec_b2_r_c2, 384, 384, 1, 1, 1, true, 160)
@@ -1527,7 +1512,7 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
   }
 }
 
-#define TTS_CONV_SNAKE_KERNEL(sym, Cin, Cout, K, Dil, Groups, Scale)          \
+#define TTS_CONV_SNAKE_KERNEL(sym, Cin, Cout, K, Dil, Scale)          \
   LOOM_DEVICE LOOM_TEMPLATE_DECL("tts." #sym)                                 \
   void sym##_impl(Index tokens,                                               \
                   loom::type::buffer<const float> input,                      \
@@ -1671,19 +1656,19 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
 
 // Fused dec0 + SnakeBeta(1536), conv7 + SnakeBeta(d1/d3/d9), and conv1 +
 // residual add (+ optional next-block SnakeBeta for the final unit).
-TTS_CONV_SNAKE_KERNEL(tts_codec_dec0_snake, 1024, 1536, 7, 1, 1, 4)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b1_r_d1_c1_snake, 768, 768, 7, 1, 1, 32)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b1_r_d3_c1_snake, 768, 768, 7, 3, 1, 32)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b1_r_d9_c1_snake, 768, 768, 7, 9, 1, 32)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b2_r_d1_c1_snake, 384, 384, 7, 1, 1, 160)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b2_r_d3_c1_snake, 384, 384, 7, 3, 1, 160)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b2_r_d9_c1_snake, 384, 384, 7, 9, 1, 160)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b3_r_d1_c1_snake, 192, 192, 7, 1, 1, 640)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b3_r_d3_c1_snake, 192, 192, 7, 3, 1, 640)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b3_r_d9_c1_snake, 192, 192, 7, 9, 1, 640)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d1_c1_snake, 96, 96, 7, 1, 1, 1920)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d3_c1_snake, 96, 96, 7, 3, 1, 1920)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d9_c1_snake, 96, 96, 7, 9, 1, 1920)
+TTS_CONV_SNAKE_KERNEL(tts_codec_dec0_snake, 1024, 1536, 7, 1, 4)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b1_r_d1_c1_snake, 768, 768, 7, 1, 32)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b1_r_d3_c1_snake, 768, 768, 7, 3, 32)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b1_r_d9_c1_snake, 768, 768, 7, 9, 32)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b2_r_d1_c1_snake, 384, 384, 7, 1, 160)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b2_r_d3_c1_snake, 384, 384, 7, 3, 160)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b2_r_d9_c1_snake, 384, 384, 7, 9, 160)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b3_r_d1_c1_snake, 192, 192, 7, 1, 640)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b3_r_d3_c1_snake, 192, 192, 7, 3, 640)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b3_r_d9_c1_snake, 192, 192, 7, 9, 640)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d1_c1_snake, 96, 96, 7, 1, 1920)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d3_c1_snake, 96, 96, 7, 3, 1920)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d9_c1_snake, 96, 96, 7, 9, 1920)
 TTS_CONV1_RESADD_KERNEL(tts_codec_b1_r_c2_add, 768, 32)
 TTS_CONV1_RESADD_KERNEL(tts_codec_b2_r_c2_add, 384, 160)
 TTS_CONV1_RESADD_KERNEL(tts_codec_b3_r_c2_add, 192, 640)

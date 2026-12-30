@@ -1,4 +1,4 @@
-// Copyright 2026 stellarmuppet & contributors
+// Copyright 2026 stellarmuppet
 // SPDX-License-Identifier: Apache-2.0
 //
 // Qwen3-TTS-12Hz 0.6B talker (hidden_size=1024, ffn=3072, 28 layers, 16Q/8KV
@@ -623,12 +623,6 @@ void qwen_tts_predictor_06b(
   auto* pa1_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
       Index{2048});
   auto pred_a1 = loom::buffer::root(pa1_storage);
-  auto* pg1_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
-      Index{kPredictorFfn});
-  auto pred_gate1 = loom::buffer::root(pg1_storage);
-  auto* pu1_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
-      Index{kPredictorFfn});
-  auto pred_up1 = loom::buffer::root(pu1_storage);
   auto* pf1_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
       Index{kPredictorFfn});
   auto pred_fc1 = loom::buffer::root(pf1_storage);
@@ -914,12 +908,6 @@ void qwen_tts_talker_06b(
   auto* ta_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
       Index{2048});
   auto talker_attn = loom::buffer::root(ta_storage);
-  auto* tg_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
-      Index{kTalkerFfn06B});
-  auto talker_gate = loom::buffer::root(tg_storage);
-  auto* tu_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
-      Index{kTalkerFfn06B});
-  auto talker_up = loom::buffer::root(tu_storage);
   auto* tf_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
       Index{kTalkerFfn06B});
   auto talker_fc = loom::buffer::root(tf_storage);

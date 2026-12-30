@@ -102,16 +102,18 @@ check.case public @bench_codec_in_proj {
   check.return
 }
 
-// Fused pass 1/2 production-shape cases (compact decoder window 26).
+// Fused production-shape cases (compact decoder window 26).
+// Conv7 and transconv weights use the load-time packed [K, Cout, Cin] layout
+// produced by program/model/weights.loom.
 check.case public @bench_conv_snake_b1_d1 {
   %work = check.file.read.npy path("fixtures/bench_work_compact_26.npy") : tensor<16xi32>
   %input = check.generate.fill value(0.1) : tensor<832x768xf32>
-  %weight = check.generate.fill value(0.01) : tensor<768x768x7xf32>
+  %weight = check.generate.fill value(0.01) : tensor<7x768x768xf32>
   %bias = check.generate.fill value(0.0) : tensor<768xf32>
   %alpha = check.generate.fill value(0.0) : tensor<768xf32>
   %beta = check.generate.fill value(0.0) : tensor<768xf32>
   %output = check.generate.fill value(0.0) : tensor<832x768xf32>
-  kernel.launch @tts_codec_b1_r_d1_c1_snake(%work, %input, %weight, %bias, %alpha, %beta, %output) : (tensor<16xi32>, tensor<832x768xf32>, tensor<768x768x7xf32>, tensor<768xf32>, tensor<768xf32>, tensor<768xf32>, tensor<832x768xf32>)
+  kernel.launch @tts_codec_b1_r_d1_c1_snake(%work, %input, %weight, %bias, %alpha, %beta, %output) : (tensor<16xi32>, tensor<832x768xf32>, tensor<7x768x768xf32>, tensor<768xf32>, tensor<768xf32>, tensor<768xf32>, tensor<832x768xf32>)
   check.return
 }
 
@@ -129,12 +131,12 @@ check.case public @bench_conv_add_b1 {
 check.case public @bench_conv_snake_b2_d1 {
   %work = check.file.read.npy path("fixtures/bench_work_compact_26.npy") : tensor<16xi32>
   %input = check.generate.fill value(0.1) : tensor<4160x384xf32>
-  %weight = check.generate.fill value(0.01) : tensor<384x384x7xf32>
+  %weight = check.generate.fill value(0.01) : tensor<7x384x384xf32>
   %bias = check.generate.fill value(0.0) : tensor<384xf32>
   %alpha = check.generate.fill value(0.0) : tensor<384xf32>
   %beta = check.generate.fill value(0.0) : tensor<384xf32>
   %output = check.generate.fill value(0.0) : tensor<4160x384xf32>
-  kernel.launch @tts_codec_b2_r_d1_c1_snake(%work, %input, %weight, %bias, %alpha, %beta, %output) : (tensor<16xi32>, tensor<4160x384xf32>, tensor<384x384x7xf32>, tensor<384xf32>, tensor<384xf32>, tensor<384xf32>, tensor<4160x384xf32>)
+  kernel.launch @tts_codec_b2_r_d1_c1_snake(%work, %input, %weight, %bias, %alpha, %beta, %output) : (tensor<16xi32>, tensor<4160x384xf32>, tensor<7x384x384xf32>, tensor<384xf32>, tensor<384xf32>, tensor<384xf32>, tensor<4160x384xf32>)
   check.return
 }
 
@@ -197,3 +199,13 @@ check.benchmark<@bench_talker_gateup> @talker_gateup_1
 check.benchmark<@bench_cn_pw1> @cn_pw1_104
 check.benchmark<@bench_cn_pw2_add> @cn_pw2_add_104
 check.benchmark<@bench_conv_add_b4> @conv_add_b4
+
+check.case public @bench_transconv_b1 {
+  %work = check.file.read.npy path("fixtures/bench_work_compact_26.npy") : tensor<16xi32>
+  %input = check.generate.fill value(0.1) : tensor<104x1536xf32>
+  %weight = check.generate.fill value(0.01) : tensor<16x768x1536xf32>
+  %bias = check.generate.fill value(0.0) : tensor<768xf32>
+  %output = check.generate.fill value(0.0) : tensor<832x768xf32>
+  kernel.launch @tts_codec_b1_tc(%work, %input, %weight, %bias, %output) : (tensor<16xi32>, tensor<104x1536xf32>, tensor<16x768x1536xf32>, tensor<768xf32>, tensor<832x768xf32>)
+  check.return
+}

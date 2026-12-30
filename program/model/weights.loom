@@ -1,3 +1,6 @@
+// Copyright 2026 stellarmuppet
+// SPDX-License-Identifier: Apache-2.0
+//
 // Load-time F32 weight packing policy for Qwen3-TTS-12Hz speech tokenizer.
 // Transposes the six causal transposed-convolution weights from canonical
 // [Cin, Cout, K] F32 into [K, Cout, Cin] F32 and the thirteen causal k=7
@@ -37,6 +40,9 @@ func.def @stage_pack(%key: buffer, %root: buffer, %expected_bytes: i64) -> (i64)
   %align = scalar.constant 64 : i64
   %key_extent = buffer.length %key
   %key_len = index.cast %key_extent : offset to i64
+  // @parameter, @input, and @stage are side-effect-driven policy imports:
+  // %meta, %in_off, and %st are retained by the runtime staging graph while
+  // %actual_bytes is validated against the compile-time packed shape size.
   %meta, %actual_bytes = func.call @parameter(%source, %key, %c0, %key_len) : (i32, buffer, i64, i64) -> (buffer, i64)
   %ok = scalar.cmpi eq, %actual_bytes, %expected_bytes : i64
   %cond = scalar.extui %ok : i1 to i32

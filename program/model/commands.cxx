@@ -276,12 +276,6 @@ void qwen_tts_predictor(
   auto* pa1_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
       Index{kTalkerDim});
   auto pred_a1 = loom::buffer::root(pa1_storage);
-  auto* pg1_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
-      Index{kPredictorFfn});
-  auto pred_gate1 = loom::buffer::root(pg1_storage);
-  auto* pu1_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
-      Index{kPredictorFfn});
-  auto pred_up1 = loom::buffer::root(pu1_storage);
   auto* pf1_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
       Index{kPredictorFfn});
   auto pred_fc1 = loom::buffer::root(pf1_storage);
@@ -619,12 +613,6 @@ void qwen_tts_talker(
   auto* ta_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
       Index{kTalkerDim});
   auto talker_attn = loom::buffer::root(ta_storage);
-  auto* tg_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
-      Index{kTalkerFfn});
-  auto talker_gate = loom::buffer::root(tg_storage);
-  auto* tu_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
-      Index{kTalkerFfn});
-  auto talker_up = loom::buffer::root(tu_storage);
   auto* tf_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
       Index{kTalkerFfn});
   auto talker_fc = loom::buffer::root(tf_storage);
@@ -1845,40 +1833,41 @@ void qwen_tts_voice_upload_base(
       conditioning);
 }
 
-// --- Load-time F32 transposed-conv weight packing command programs -------
+// --- Load-time F32 codec conv weight packing command programs ------------
 //
-// Invoked once per transposed-conv weight tensor at load time via weights.loom.
-// Reorders canonical [Cin, Cout, K] F32 into [K, Cout, Cin] F32 with identical
-// byte length and zero global scratch.
+// Invoked once per packed speech-tokenizer conv tensor at load time via
+// weights.loom. Reorders canonical transposed-conv [Cin, Cout, K] and causal
+// conv7 [Cout, Cin, 7] F32 weights into [K, Cout, Cin] F32 with identical byte
+// length and zero global scratch.
 
-#define TTS_DEFINE_PACK_TC_CMD(CMD_NAME, KERNEL_NAME)                         \
+#define TTS_DEFINE_PACK_CMD(CMD_NAME, KERNEL_NAME)                         \
   [[loom::command_program, loom::symbol(#CMD_NAME)]]                          \
   void CMD_NAME([[loom::launch]] loom::type::buffer<float> output,            \
                 loom::type::buffer<const float> input) {                      \
     loom::kernel::launch<KERNEL_NAME>(output, input);                         \
   }
 
-TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_tc_1024x1024x2,
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_tc_1024x1024x2,
                        qwen_tts_pack_tc_kernel_1024x1024x2)
-TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_tc_1536x768x16,
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_tc_1536x768x16,
                        qwen_tts_pack_tc_kernel_1536x768x16)
-TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_tc_768x384x10,
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_tc_768x384x10,
                        qwen_tts_pack_tc_kernel_768x384x10)
-TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_tc_384x192x8,
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_tc_384x192x8,
                        qwen_tts_pack_tc_kernel_384x192x8)
-TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_tc_192x96x6,
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_tc_192x96x6,
                        qwen_tts_pack_tc_kernel_192x96x6)
 
 // Load-time F32 causal k=7 conv weight packing ([Cout, Cin, 7] -> [7, Cout, Cin]).
-TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_c7_1536x1024x7,
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_c7_1536x1024x7,
                        qwen_tts_pack_c7_kernel_1536x1024x7)
-TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_c7_768x768x7,
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_c7_768x768x7,
                        qwen_tts_pack_c7_kernel_768x768x7)
-TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_c7_384x384x7,
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_c7_384x384x7,
                        qwen_tts_pack_c7_kernel_384x384x7)
-TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_c7_192x192x7,
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_c7_192x192x7,
                        qwen_tts_pack_c7_kernel_192x192x7)
-TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_c7_96x96x7,
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_c7_96x96x7,
                        qwen_tts_pack_c7_kernel_96x96x7)
 
 #include "commands_06b.cxx"

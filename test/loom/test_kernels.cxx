@@ -414,7 +414,7 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN,
 [[loom::kernel(test_config_scalar_lin), loom::symbol("test_fill_pseudo_bf16")]]
 void test_fill_pseudo_bf16(loom::type::buffer<BFloat> out, Index count,
                            int salt) {
-  loom::assume(loom::predicate::range(count, 1, 8388608));
+  loom::assume(loom::predicate::range(count, 1, 16777216));
   auto ov = loom::buffer::view<loom::type::dynamic>(
       out, loom::type::indices{count});
   for (Index i = grid_index(); i < count; i = i + grid_stride()) {
@@ -754,4 +754,51 @@ void test_readout_prod(loom::type::buffer<const float> input,
   loom::template_apply<tts_codec_readout_impl>(
       tokens, skip_samples, out_samples, input, weight, bias, output,
       Offset{0});
+}
+
+// --- Review polish: 1.7B wave32 GEMV refs & small-M bias+SiLU edge wrappers ---
+
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_gemv_6144x2048_ref")]]
+void test_gemv_6144x2048_ref(loom::type::buffer<const BFloat> input,
+                             loom::type::buffer<const BFloat> weight,
+                             loom::type::buffer<const BFloat> aux,
+                             loom::type::buffer<BFloat> output, Index tokens) {
+  test_linear_scalar_ref<6144, 2048, 0>(input, weight, aux, output, tokens);
+}
+
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_gemv_2048x2048_ref")]]
+void test_gemv_2048x2048_ref(loom::type::buffer<const BFloat> input,
+                             loom::type::buffer<const BFloat> weight,
+                             loom::type::buffer<const BFloat> aux,
+                             loom::type::buffer<BFloat> output, Index tokens) {
+  test_linear_scalar_ref<2048, 2048, 0>(input, weight, aux, output, tokens);
+}
+
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_gemv_1024x2048_ref")]]
+void test_gemv_1024x2048_ref(loom::type::buffer<const BFloat> input,
+                             loom::type::buffer<const BFloat> weight,
+                             loom::type::buffer<const BFloat> aux,
+                             loom::type::buffer<BFloat> output, Index tokens) {
+  test_linear_scalar_ref<1024, 2048, 0>(input, weight, aux, output, tokens);
+}
+
+// Non-256-multiple cols=24 with has_bias=1 and epilogue=4 (SiLU): routes both
+// tokens=1 and tokens=15 through qwen_tts_linear_tile -> linear_vec_smallm_dynamic.
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_smallm_bias_silu_prod")]]
+void test_smallm_bias_silu_prod(loom::type::buffer<const BFloat> input,
+                                loom::type::buffer<const BFloat> weight,
+                                loom::type::buffer<const BFloat> bias,
+                                loom::type::buffer<const BFloat> aux,
+                                loom::type::buffer<BFloat> output, Index tokens) {
+  linear_body<32, 24, true, 4>(input, weight, bias, aux, output, tokens);
+}
+
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_smallm_bias_silu_ref")]]
+void test_smallm_bias_silu_ref(loom::type::buffer<const BFloat> input,
+                               loom::type::buffer<const BFloat> weight,
+                               loom::type::buffer<const BFloat> bias,
+                               loom::type::buffer<const BFloat> aux,
+                               loom::type::buffer<BFloat> output, Index tokens) {
+  linear_scalar_dynamic(Index{32}, Index{24}, Index{1}, Index{4},
+                        input, weight, bias, aux, output, tokens);
 }

@@ -156,7 +156,8 @@ statistics are F32; no quantization was introduced.
   1024→512, pre-conv 512→1024 k3, ConvNeXt upsampling (two stages ×4 and ×2,
   depthwise k7 + pointwise 4096→1024/1024→4096), SnakeBeta residual decoder
   stack at channel widths 768/384/192/96, final 96→1 k7 conv readout.
-- Streaming decode block geometry: first decode emits 8 frames (0.64 s), each
+- Streaming decode block geometry: first decode emits 4 frames (0.32 s;
+  reduced from 8 frames / 0.64 s in Pass 4), each
   later 16 native frames (1.28 s) with 72 frames of left context and maximum
   window 88 frames; output block capacity 30,720 samples; feedback/output
   capacity 16 + 30,720×4 = 122,896 bytes. Output is clamped to `[-1, 1]`,
@@ -777,8 +778,10 @@ same server/card/params (`scratch/bench_gpu_opt3_sm.json`,
     `tts.model_size ∈ {0, 1}` = 14 on `vm:core`; 9 `command.def` `loom-link`
     checks including `qwen_tts_prefill_06b`, `qwen_tts_predictor_06b`, and
     `qwen_tts_talker_06b`).
-  - Full V1 oracle, V3 28-case ASR loop-back, V4 blind listening, and V5
-    serving latency/RTF benchmarks for `custom-0.6b` are not yet recorded.
+  - W7900 V5 and full-corpus V1 oracle, V3 28-case ASR loop-back, and V4
+    blind listening runs for `custom-0.6b` are not yet recorded (Strix Halo
+    `custom-0.6b` `bench_tts.py`, smoke, boundary, and spot ASR round-trip
+    results are recorded in the Strix Halo optimization section below).
 
 ## Strix Halo (`gfx1151`) optimization passes (Passes 1–4)
 

@@ -272,7 +272,7 @@ Normalized HAL GPU dispatch time (`--device_profiling_mode=dispatch-events --pri
 
 **Memory, startup, and portability notes:**
 - Load-time packing (`program/model/weights.loom`) transforms 19 F32 speech-tokenizer conv tensors in **11.1 ms** once at startup with exact byte-length `@require` checks and **zero extra resident VRAM** (`2,267,832,320` B committed for `custom-0.6b`).
-- Verification: 17/17 Loom unit tests pass on both `amdgpu:gfx11-generic` (`--sanitizer=access`) and `x86:avx2` (`task`); `smoke_tts.py` and `tts_boundary.py` pass for `custom-0.6b`; ASR round-trip check (`granite-speech-5.0-470m-turboctc`) produces 0.0% WER on both greedy and seeded (`seed=42`) `short` clips (Pass 3 vs Pass 2 PCM: max 1 LSB diff, 92.6–96.1 dB SNR).
+- Verification: 17/17 Loom unit tests pass on both `amdgpu:gfx11-generic` (`--sanitizer=access`) and `x86:avx2` (`task`); `smoke_tts.py` and `tts_boundary.py` pass for `custom-0.6b`; local CTC ASR round-trip check produces 0.0% WER on both greedy and seeded (`seed=42`) `short` clips (Pass 3 vs Pass 2 PCM: max 1 LSB diff, 92.6–96.1 dB SNR).
 - Compile matrix (`test/run_compile_reports.py`): **963/963** clean reports with zero warnings/errors across `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`, `amdgpu:gfx90a`, and `x86:avx2` (`gfx12-generic`, `gfx942`, and `gfx90a` are compile-verified only; runtime latency/RTF numbers above are specific to `gfx1151`).
 
 ### CPU reference
@@ -287,7 +287,7 @@ path is gated on `lanes == 32`). Bit-exact CPU spot checks after pass 3:
 20.13–26.44. CPU compile/unit tests pass (`x86:avx2`); `x86:scalar` is
 blocked by the accepted `LOWERING/034` target math-policy gap.
 
-### Isolated kernel benchmarks
+### Isolated kernel benchmarks (historical W7900 baseline @ `7e5977c`)
 
 Idle-GPU `dispatch_complete` numbers from `test/run_loom_bench.py
 --measure=dispatch_complete --batch-size=32 --max-batches=50` (median of the
@@ -323,8 +323,9 @@ remain launch-light in isolation.
 
 **Caveats:** the serving set is three fixed lines at seed 0, not a broad
 corpus; cold numbers are a single fresh-model request; long uses one warm
-repeat. TTFA measures time to the first 0.64 s audio block, not full synthesis
-time. The F32 decoder preserves native checkpoint precision and bit-exact
+repeat. TTFA measures time to the first audio block (0.64 s / 8 frames in the
+historical W7900 baseline table above; 0.32 s / 4 frames after Pass 4), not
+full synthesis time. The F32 decoder preserves native checkpoint precision and bit-exact
 output relative to the pre-optimization port (76.01 dB SNR against the native
 F32 reference oracle in V1); no quantization is used. V3 ASR loop-back and V4
 human listening are separate from these performance numbers; the 35-clip
@@ -362,9 +363,10 @@ baseline 20–26). Known limits:
   variant/preset `custom-0.6b` (`tts.model_size=1`,
   `program/model/commands_06b.cxx`, `parameter_06b/`);
   `Qwen3-TTS-12Hz-0.6B-Base` remains archived and unported. The V1–V5
-  oracle, ASR loop-back, and W7900 benchmark tables above cover the 1.7B
-  family; equivalent full-corpus V1/V3/V4/V5 runs for `custom-0.6b` are not
-  yet recorded.
+  oracle, full-corpus ASR loop-back, and W7900 benchmark tables above cover
+  the 1.7B family; W7900 V5 and full-corpus V1/V3/V4 runs for `custom-0.6b`
+  are not yet recorded (Strix Halo `custom-0.6b` `bench_tts.py`, smoke,
+  boundary, and spot ASR checks are recorded above).
 - **`x86:scalar`:** blocked by the accepted `LOWERING/034` target math-policy
   gap (same as Qwen3-ASR); `x86:avx2` is the CPU target.
 - **Greedy oracle near-ties:** BF16 accumulation-order differences stay within
