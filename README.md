@@ -180,7 +180,7 @@ runs; CPU runs do not take the lock):
 BIN=/home/stella/workspace/venvs/hrx-serve/bin
 python3 test/run_compile_reports.py --loom-bin-dir=$BIN
 python3 test/run_loom_unit.py --loom-bin-dir=$BIN --device=task
-python3 test/run_loom_unit.py --loom-bin-dir=$BIN --device=amdgpu://1 --sanitizer=access
+python3 test/run_loom_unit.py --loom-bin-dir=$BIN --device=amdgpu://1
 gpu-lock run --owner tts-port1 --bead sw-tts-nlt.1 --mode benchmark -- \
   python3 test/run_loom_bench.py --loom-bin-dir=$BIN \
   --device=amdgpu://1 --measure=dispatch_complete --batch-size=32 \

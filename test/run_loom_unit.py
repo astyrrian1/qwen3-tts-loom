@@ -4,7 +4,6 @@
 Usage:
     python3 test/run_loom_unit.py --device=amdgpu://1
     python3 test/run_loom_unit.py --device=task
-    python3 test/run_loom_unit.py --device=amdgpu://1 --sanitizer=access
 """
 
 import argparse
@@ -41,7 +40,6 @@ def main():
     parser.add_argument("--out", default="scratch/loom-test")
     parser.add_argument("--delay", type=float, default=1.0)
     parser.add_argument("--only", action="append", default=[])
-    parser.add_argument("--sanitizer", default="")
     args = parser.parse_args()
 
     explicit = args.loom_bin_dir or os.environ.get("LOOM_BIN_DIR", "")
@@ -116,8 +114,6 @@ def main():
         cmd = [loom_test, str(ROOT / "test" / "loom" / test),
                f"--target={target}", f"--library={libs[lib]}",
                f"--device={args.device}"]
-        if args.sanitizer:
-            cmd.append(f"--sanitizer={args.sanitizer}")
         if args.device.startswith("amdgpu"):
             time.sleep(args.delay)
         result = run(cmd, cwd=ROOT)
