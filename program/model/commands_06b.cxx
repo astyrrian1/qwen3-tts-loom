@@ -128,7 +128,7 @@ void tts_prefill_assemble_06b(loom::type::buffer<unsigned char> work,
   }
 }
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_store_talker_input_06b")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_store_talker_input_06b")]]
 void tts_store_talker_input_06b(loom::type::buffer<unsigned char> work,
                                 loom::type::buffer<unsigned char> streams,
                                 loom::type::buffer<const BFloat> input) {
@@ -146,7 +146,7 @@ void tts_store_talker_input_06b(loom::type::buffer<unsigned char> work,
   }
 }
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_copy_talker_input_from_stream_06b")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_copy_talker_input_from_stream_06b")]]
 void tts_copy_talker_input_from_stream_06b(loom::type::buffer<unsigned char> work,
                                            loom::type::buffer<unsigned char> streams,
                                            loom::type::buffer<BFloat> output) {
@@ -164,7 +164,7 @@ void tts_copy_talker_input_from_stream_06b(loom::type::buffer<unsigned char> wor
   }
 }
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_store_past_hidden_06b")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_store_past_hidden_06b")]]
 void tts_store_past_hidden_06b(loom::type::buffer<unsigned char> work,
                                loom::type::buffer<unsigned char> streams,
                                loom::type::buffer<const BFloat> input) {
@@ -182,7 +182,7 @@ void tts_store_past_hidden_06b(loom::type::buffer<unsigned char> work,
   }
 }
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_build_pred_input_06b")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_build_pred_input_06b")]]
 void tts_build_pred_input_06b(loom::type::buffer<unsigned char> work,
                               loom::type::buffer<unsigned char> streams,
                               loom::type::buffer<BFloat> output) {
@@ -218,7 +218,7 @@ void tts_build_pred_input_06b(loom::type::buffer<unsigned char> work,
   }
 }
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_pred_embed_token_06b")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_pred_embed_token_06b")]]
 void tts_pred_embed_token_06b(loom::type::buffer<unsigned char> work,
                               loom::type::buffer<unsigned char> streams,
                               loom::type::buffer<const BFloat> codec_weight,
@@ -251,7 +251,7 @@ void tts_pred_embed_token_06b(loom::type::buffer<unsigned char> work,
   }
 }
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_sum_codec_embeddings_06b")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_sum_codec_embeddings_06b")]]
 void tts_sum_codec_embeddings_06b(
     loom::type::buffer<unsigned char> work,
     loom::type::buffer<unsigned char> streams,
@@ -354,7 +354,7 @@ void tts_sum_codec_embeddings_06b(
   }
 }
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_store_output_embedding_06b")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_store_output_embedding_06b")]]
 void tts_store_output_embedding_06b(loom::type::buffer<unsigned char> work,
                                     loom::type::buffer<unsigned char> streams,
                                     loom::type::buffer<const BFloat> codec_weight,
@@ -786,8 +786,8 @@ void qwen_tts_predictor_06b(
       auto dw_base = loom::command::base(dw);
       auto h_const = loom::buffer::cast<const BFloat>(pred_h1);
       auto n_const = loom::buffer::cast<const BFloat>(pred_n1);
-      loom::kernel::launch<qwen_tts_pred_rmsnorm>(
-          work, h_const, loom::command::base(ln1), pred_n1, 1);
+      loom::kernel::launch<qwen_tts_pred_rmsnorm_m1>(
+          h_const, loom::command::base(ln1), pred_n1);
       loom::kernel::launch<qwen_tts_lin_pred_qkv>(
           n_const, qw_base, kw_base, vw_base, pred_q1, pred_k1, pred_v1);
       loom::kernel::launch<qwen_tts_dec_qkv_rope_attn_decode>(
@@ -798,19 +798,17 @@ void qwen_tts_predictor_06b(
           streams, layer_offset, pred_a1, pos_i);
       loom::kernel::launch<qwen_tts_lin_po_decode>(
           loom::buffer::cast<const BFloat>(pred_a1), ow_base, h_const, pred_h1);
-      loom::kernel::launch<qwen_tts_pred_rmsnorm>(
-          work, h_const, loom::command::base(ln2), pred_n1, 1);
+      loom::kernel::launch<qwen_tts_pred_rmsnorm_m1>(
+          h_const, loom::command::base(ln2), pred_n1);
       loom::kernel::launch<qwen_tts_lin_pred_gateup_swiglu>(
           n_const, gw_base, uw_base, pred_fc1);
       loom::kernel::launch<qwen_tts_lin_pdown_decode>(
           loom::buffer::cast<const BFloat>(pred_fc1), dw_base, h_const, pred_h1);
     }
-    loom::kernel::launch<qwen_tts_pred_rmsnorm>(
-        work, loom::buffer::cast<const BFloat>(pred_h1), pred_norm_base, pred_n1, 1);
-    loom::kernel::launch<qwen_tts_select_last>(
-        work, loom::buffer::cast<const BFloat>(pred_n1), pred_last, 1, 1024);
+    loom::kernel::launch<qwen_tts_pred_rmsnorm_m1>(
+        loom::buffer::cast<const BFloat>(pred_h1), pred_norm_base, pred_n1);
     loom::kernel::launch<qwen_tts_lin_plm_decode>(
-        loom::buffer::cast<const BFloat>(pred_last), lm_base, pred_logits);
+        loom::buffer::cast<const BFloat>(pred_n1), lm_base, pred_logits);
     loom::kernel::launch<tts_sample_predictor>(
         work, requests_const, streams, loom::buffer::cast<const BFloat>(pred_logits),
         next_slot_i);
@@ -956,8 +954,8 @@ void qwen_tts_talker_06b(
     auto dw_base = loom::command::base(dw);
     auto h_const = loom::buffer::cast<const BFloat>(talker_hidden);
     auto n_const = loom::buffer::cast<const BFloat>(talker_normed);
-    loom::kernel::launch<qwen_tts_pred_rmsnorm>(
-        work, h_const, loom::command::base(ln1), talker_normed, 1);
+    loom::kernel::launch<qwen_tts_pred_rmsnorm_m1>(
+        h_const, loom::command::base(ln1), talker_normed);
     loom::kernel::launch<qwen_tts_lin_pred_qkv>(
         n_const, qw_base, kw_base, vw_base, talker_q, talker_k, talker_v);
     loom::kernel::launch<qwen_tts_dec_qkv_rope_attn_decode>(
@@ -969,8 +967,8 @@ void qwen_tts_talker_06b(
     loom::kernel::launch<qwen_tts_lin_po_decode>(
         loom::buffer::cast<const BFloat>(talker_attn), ow_base, h_const,
         talker_hidden);
-    loom::kernel::launch<qwen_tts_pred_rmsnorm>(
-        work, h_const, loom::command::base(ln2), talker_normed, 1);
+    loom::kernel::launch<qwen_tts_pred_rmsnorm_m1>(
+        h_const, loom::command::base(ln2), talker_normed);
     loom::kernel::launch<qwen_tts_lin_pred_gateup_swiglu>(
         n_const, gw_base, uw_base, talker_fc);
     loom::kernel::launch<qwen_tts_lin_pdown_decode>(
@@ -983,15 +981,13 @@ void qwen_tts_talker_06b(
   auto codec_head = loom::command::parameter<loom::type::shape<3072, 1024>, const BFloat>(
       parameters, "talker.codec_head.weight");
   auto head_base = loom::command::base(codec_head);
-  loom::kernel::launch<qwen_tts_pred_rmsnorm>(
-      work, loom::buffer::cast<const BFloat>(talker_hidden),
-      loom::command::base(final_norm), talker_normed, 1);
-  loom::kernel::launch<qwen_tts_select_last>(
-      work, loom::buffer::cast<const BFloat>(talker_normed), talker_last, 1, 1024);
+  loom::kernel::launch<qwen_tts_pred_rmsnorm_m1>(
+      loom::buffer::cast<const BFloat>(talker_hidden),
+      loom::command::base(final_norm), talker_normed);
   loom::kernel::launch<tts_store_past_hidden_06b>(
-      work, streams, loom::buffer::cast<const BFloat>(talker_last));
+      work, streams, loom::buffer::cast<const BFloat>(talker_normed));
   loom::kernel::launch<qwen_tts_lin_codec_head_06b_decode>(
-      loom::buffer::cast<const BFloat>(talker_last), head_base, talker_logits);
+      loom::buffer::cast<const BFloat>(talker_normed), head_base, talker_logits);
   loom::kernel::launch<tts_sample_talker>(
       work, requests_const, streams,
       loom::buffer::cast<const BFloat>(talker_logits), output, 1);

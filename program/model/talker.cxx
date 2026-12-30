@@ -90,6 +90,93 @@ void qwen_tts_pred_rmsnorm(loom::type::buffer<unsigned char> work,
   dec_rmsnorm_body<1024>(input, weight, output, tokens);
 }
 
+static loom::kernel::configuration config_dec_rmsnorm_m1() {
+  unsigned wg = loom::target::subgroup::size();
+  return {{1u, 1u, 1u}, {wg, 1u, 1u}};
+}
+
+template <loom::type::size_type DimN>
+[[loom::inline]] void dec_rmsnorm_m1_body(
+    loom::type::buffer<const BFloat> input,
+    loom::type::buffer<const BFloat> weight,
+    loom::type::buffer<BFloat> output) {
+  constexpr Index kDim = Index{static_cast<long long>(DimN)};
+  constexpr long long kDimVecMax = static_cast<long long>(DimN) - 8;
+  constexpr float kEps = 1.0e-6f;
+  auto iv = loom::buffer::view<1, DimN>(input, {});
+  auto ov = loom::buffer::view<1, DimN>(output, {});
+  auto wv = loom::buffer::view<DimN>(weight, {});
+  Index lane = static_cast<Index>(loom::kernel::workitem::id.x);
+  Index lanes = static_cast<Index>(loom::kernel::workgroup::size.x);
+  Index vec_step = lanes * Index{8};
+  Float8 sq8 = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  if (lanes == Index{32}) {
+    // Wave32 fast path: hold entire row in registers (4xBFloat8 for 1024, 8xBFloat8 for 2048) -> single global read.
+    constexpr int kChunks = static_cast<int>(DimN) / 256;
+    Float8 xbuf[kChunks];
+    [[loom::unroll]] for (int k = 0; k < kChunks; ++k) {
+      Index ch = Index{k * 256} + lane * Index{8};
+      loom::assume(loom::predicate::range(ch, 0, kDimVecMax));
+      BFloat8 xv = loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, ch});
+      Float8 xf = loom::convert<Float8>(xv);
+      xbuf[k] = xf;
+      sq8 = loom::vector::fmaf(xf, xf, sq8);
+    }
+    float partial = loom::vector::reduce::addf(sq8, 0.0f);
+    float sq_sum = loom::kernel::workgroup::reduce::addf(partial);
+    float inv = loom::scalar::rsqrtf(sq_sum / static_cast<float>(DimN) + kEps);
+    Float8 inv_vec = inv;
+    [[loom::unroll]] for (int k = 0; k < kChunks; ++k) {
+      Index ch = Index{k * 256} + lane * Index{8};
+      loom::assume(loom::predicate::range(ch, 0, kDimVecMax));
+      BFloat8 wraw = loom::vector::load<BFloat8>(wv, loom::type::indices{ch});
+      BFloat8 norm_bf = loom::convert<BFloat8>(xbuf[k] * inv_vec);
+      Float8 norm = loom::convert<Float8>(norm_bf);
+      Float8 wf = loom::convert<Float8>(wraw);
+      BFloat8 packed = loom::convert<BFloat8>(norm * wf);
+      loom::vector::store(packed, ov, loom::type::indices{Index{0}, ch});
+    }
+  } else {
+    for (Index ch = lane * Index{8}; ch < kDim; ch = ch + vec_step) {
+      loom::assume(loom::predicate::range(ch, 0, kDimVecMax));
+      BFloat8 xv = loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, ch});
+      Float8 xf = loom::convert<Float8>(xv);
+      sq8 = loom::vector::fmaf(xf, xf, sq8);
+    }
+    float partial = loom::vector::reduce::addf(sq8, 0.0f);
+    float sq_sum = loom::kernel::workgroup::reduce::addf(partial);
+    float inv = loom::scalar::rsqrtf(sq_sum / static_cast<float>(DimN) + kEps);
+    Float8 inv_vec = inv;
+    for (Index ch = lane * Index{8}; ch < kDim; ch = ch + vec_step) {
+      loom::assume(loom::predicate::range(ch, 0, kDimVecMax));
+      BFloat8 xv = loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, ch});
+      BFloat8 wraw = loom::vector::load<BFloat8>(wv, loom::type::indices{ch});
+      Float8 xf = loom::convert<Float8>(xv);
+      BFloat8 norm_bf = loom::convert<BFloat8>(xf * inv_vec);
+      Float8 norm = loom::convert<Float8>(norm_bf);
+      Float8 wf = loom::convert<Float8>(wraw);
+      BFloat8 packed = loom::convert<BFloat8>(norm * wf);
+      loom::vector::store(packed, ov, loom::type::indices{Index{0}, ch});
+    }
+  }
+}
+
+[[loom::kernel(config_dec_rmsnorm_m1),
+  loom::symbol("qwen_tts_dec_rmsnorm_m1")]]
+void qwen_tts_dec_rmsnorm_m1(loom::type::buffer<const BFloat> input,
+                             loom::type::buffer<const BFloat> weight,
+                             loom::type::buffer<BFloat> output) {
+  dec_rmsnorm_m1_body<2048>(input, weight, output);
+}
+
+[[loom::kernel(config_dec_rmsnorm_m1),
+  loom::symbol("qwen_tts_pred_rmsnorm_m1")]]
+void qwen_tts_pred_rmsnorm_m1(loom::type::buffer<const BFloat> input,
+                              loom::type::buffer<const BFloat> weight,
+                              loom::type::buffer<BFloat> output) {
+  dec_rmsnorm_m1_body<1024>(input, weight, output);
+}
+
 static loom::kernel::configuration config_dec_q_prepare() {
   QWEN_TTS_LAUNCH_1024();
 }

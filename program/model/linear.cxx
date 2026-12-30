@@ -1635,6 +1635,248 @@ TTS_DECODE_RESIDUAL_KERNEL(qwen_tts_lin_o_decode, 2048, 2048, 4, 2)
 TTS_DECODE_RESIDUAL_KERNEL(qwen_tts_lin_down_decode, 2048, 6144, 4, 2)
 TTS_DECODE_PLAIN_KERNEL(qwen_tts_lin_codec_head_decode, 3072, 2048, 4, 2)
 
+// --- Fused predictor embed + MTP projection (1.7B, M=1) & M=2 MTP ---------
+
+LOOM_DEVICE LOOM_TEMPLATE_DECL("tts.qwen_tts_pred_embed_mtp_decode")
+void qwen_tts_pred_embed_mtp_decode_impl(
+    loom::type::buffer<unsigned char> work,
+    loom::type::buffer<unsigned char> streams,
+    loom::type::buffer<const BFloat> codec_weight,
+    loom::type::buffer<const BFloat> mtp_w,
+    loom::type::buffer<const BFloat> mtp_b,
+    loom::type::buffer<BFloat> output, int code_slot);
+
+LOOM_DEVICE LOOM_TEMPLATE_DEF(qwen_tts_pred_embed_mtp_decode_impl)
+[[loom::priority(1)]]
+void qwen_tts_pred_embed_mtp_decode_fb(
+    loom::type::buffer<unsigned char> work,
+    loom::type::buffer<unsigned char> streams,
+    loom::type::buffer<const BFloat> codec_weight,
+    loom::type::buffer<const BFloat> mtp_w,
+    loom::type::buffer<const BFloat> mtp_b,
+    loom::type::buffer<BFloat> output, int code_slot) {
+  Index row = work_row(work);
+  int frame_i = work_word(work, kWorkFrame);
+  Index frame = loom::index::cast(frame_i);
+  loom::assume(loom::predicate::range(frame, 0, kMaxFrames - 1));
+  Offset stream_row = loom::index::scale(row, Offset{kStreamBytes});
+  auto codes = loom::buffer::view<loom::type::dynamic>(
+      loom::buffer::cast<const int>(streams),
+      stream_row + Offset{kStreamCodesOffset},
+      loom::type::indices{Index{kMaxFrames * kCodebooks}});
+  loom::assume(loom::predicate::range(code_slot, 0, kCodebooks - 1));
+  Index slot_i = loom::index::cast(code_slot);
+  Index code_index = frame * Index{kCodebooks} + slot_i;
+  loom::assume(loom::predicate::range(code_index, 0, kMaxFrames * kCodebooks - 1));
+  int token = loom::view::load(codes, code_index);
+  loom::assume(loom::predicate::range(token, 0, kCodecVocab - 1));
+  Index token_i = loom::index::cast(token);
+  loom::assume(loom::predicate::range(token_i, 0, kCodecVocab - 1));
+
+  auto ev = loom::buffer::view<kCodecVocab, 2048>(codec_weight, {});
+  auto wv = loom::buffer::view<1024, 2048>(mtp_w, {});
+  auto bv = loom::buffer::view<1024>(mtp_b, {});
+  auto ov = loom::buffer::view<1, 1024>(output, {});
+  Index lane = static_cast<Index>(loom::kernel::workitem::id.x);
+  Index lanes = static_cast<Index>(loom::kernel::workgroup::size.x);
+  Index stride = static_cast<Index>(loom::kernel::workgroup::count.x);
+  Index vec_step = lanes * Index{8};
+  Float8 zero = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  for (Index r = static_cast<Index>(loom::kernel::workgroup::id.x);
+       r < Index{1024}; r = r + stride) {
+    loom::assume(loom::predicate::range(r, 0, 1023));
+    Float8 s = zero;
+    for (Index c = lane * Index{8}; c < Index{2048}; c = c + vec_step) {
+      loom::assume(loom::predicate::range(c, 0, 2040));
+      BFloat8 xv = loom::vector::load<BFloat8>(ev, loom::type::indices{token_i, c});
+      BFloat8 wraw = loom::vector::load<BFloat8>(wv, loom::type::indices{r, c});
+      s = loom::vector::fmaf(loom::convert<Float8>(wraw), loom::convert<Float8>(xv), s);
+    }
+    float acc = loom::kernel::workgroup::reduce::addf(loom::vector::reduce::addf(s, 0.0f));
+    if (lane == Index{0}) {
+      float b = static_cast<float>(loom::view::load(bv, r));
+      loom::view::store(linear_epilogue<true, 0>(acc, b, 0.0f), ov, Index{0}, r);
+    }
+  }
+}
+
+LOOM_DEVICE LOOM_TEMPLATE_DEF(qwen_tts_pred_embed_mtp_decode_impl)
+[[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]
+void qwen_tts_pred_embed_mtp_decode_w32(
+    loom::type::buffer<unsigned char> work,
+    loom::type::buffer<unsigned char> streams,
+    loom::type::buffer<const BFloat> codec_weight,
+    loom::type::buffer<const BFloat> mtp_w,
+    loom::type::buffer<const BFloat> mtp_b,
+    loom::type::buffer<BFloat> output, int code_slot)
+    [[loom::where(loom::target::subgroup::size() == 32u)]] {
+  Index row = work_row(work);
+  int frame_i = work_word(work, kWorkFrame);
+  Index frame = loom::index::cast(frame_i);
+  loom::assume(loom::predicate::range(frame, 0, kMaxFrames - 1));
+  Offset stream_row = loom::index::scale(row, Offset{kStreamBytes});
+  auto codes = loom::buffer::view<loom::type::dynamic>(
+      loom::buffer::cast<const int>(streams),
+      stream_row + Offset{kStreamCodesOffset},
+      loom::type::indices{Index{kMaxFrames * kCodebooks}});
+  loom::assume(loom::predicate::range(code_slot, 0, kCodebooks - 1));
+  Index slot_i = loom::index::cast(code_slot);
+  Index code_index = frame * Index{kCodebooks} + slot_i;
+  loom::assume(loom::predicate::range(code_index, 0, kMaxFrames * kCodebooks - 1));
+  int token = loom::view::load(codes, code_index);
+  loom::assume(loom::predicate::range(token, 0, kCodecVocab - 1));
+  Index token_i = loom::index::cast(token);
+  loom::assume(loom::predicate::range(token_i, 0, kCodecVocab - 1));
+
+  auto ev = loom::buffer::view<kCodecVocab, 2048>(codec_weight, {});
+  auto wv = loom::buffer::view<1024, 2048>(mtp_w, {});
+  auto bv = loom::buffer::view<1024>(mtp_b, {});
+  auto ov = loom::buffer::view<1, 1024>(output, {});
+  Index sub_lane = static_cast<Index>(loom::kernel::subgroup::lane_id());
+  Index wid = static_cast<Index>(loom::kernel::subgroup::id());
+  Index waves_per_wg = static_cast<Index>(loom::kernel::subgroup::count());
+  Index global_wave =
+      static_cast<Index>(loom::kernel::workgroup::id.x) * waves_per_wg + wid;
+  Index wave_stride =
+      static_cast<Index>(loom::kernel::workgroup::count.x) * waves_per_wg;
+  loom::assume(loom::predicate::range(sub_lane, 0, 31));
+  Float8 zero = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  constexpr long long kSteps = 2048 / 256;
+  Index k_off = global_wave % Index{kSteps};
+  for (Index row_base = global_wave * Index{2}; row_base < Index{1024};
+       row_base = row_base + wave_stride * Index{2}) {
+    Index r0 = row_base;
+    Index r1 = row_base + Index{1};
+    loom::assume(loom::predicate::range(r0, 0, 1022));
+    loom::assume(loom::predicate::range(r1, 1, 1023));
+    Float8 s0 = zero;
+    Float8 s1 = zero;
+    for (Index ks = Index{0}; ks < Index{kSteps}; ks = ks + Index{1}) {
+      Index step = ks + k_off;
+      if (step >= Index{kSteps}) step = step - Index{kSteps};
+      Index c = step * Index{256} + sub_lane * Index{8};
+      loom::assume(loom::predicate::range(c, 0, 2040));
+      BFloat8 xv = loom::vector::load<BFloat8>(ev, loom::type::indices{token_i, c});
+      BFloat8 w0 = loom::vector::load<BFloat8>(wv, loom::type::indices{r0, c});
+      BFloat8 w1 = loom::vector::load<BFloat8>(wv, loom::type::indices{r1, c});
+      Float8 xf = loom::convert<Float8>(xv);
+      s0 = loom::vector::fmaf(loom::convert<Float8>(w0), xf, s0);
+      s1 = loom::vector::fmaf(loom::convert<Float8>(w1), xf, s1);
+    }
+    float res0 = loom::kernel::subgroup::reduce::addf(loom::vector::reduce::addf(s0, 0.0f));
+    float res1 = loom::kernel::subgroup::reduce::addf(loom::vector::reduce::addf(s1, 0.0f));
+    if (sub_lane == Index{0}) {
+      float b0 = static_cast<float>(loom::view::load(bv, r0));
+      float b1 = static_cast<float>(loom::view::load(bv, r1));
+      loom::view::store(linear_epilogue<true, 0>(res0, b0, 0.0f), ov, Index{0}, r0);
+      loom::view::store(linear_epilogue<true, 0>(res1, b1, 0.0f), ov, Index{0}, r1);
+    }
+  }
+}
+
+[[loom::kernel(config_decode_gemv<2, 2, 1024>),
+  loom::symbol("qwen_tts_pred_embed_mtp_decode")]]
+void qwen_tts_pred_embed_mtp_decode(
+    loom::type::buffer<unsigned char> work,
+    loom::type::buffer<unsigned char> streams,
+    loom::type::buffer<const BFloat> codec_weight,
+    loom::type::buffer<const BFloat> mtp_w,
+    loom::type::buffer<const BFloat> mtp_b,
+    loom::type::buffer<BFloat> output, int code_slot) {
+  loom::template_apply<qwen_tts_pred_embed_mtp_decode_impl>(
+      work, streams, codec_weight, mtp_w, mtp_b, output, code_slot);
+}
+
+LOOM_DEVICE LOOM_TEMPLATE_DECL("tts.qwen_tts_lin_mtp_m2")
+void qwen_tts_lin_mtp_m2_impl(
+    loom::type::buffer<const BFloat> input,
+    loom::type::buffer<const BFloat> mtp_w,
+    loom::type::buffer<const BFloat> mtp_b,
+    loom::type::buffer<BFloat> output);
+
+LOOM_DEVICE LOOM_TEMPLATE_DEF(qwen_tts_lin_mtp_m2_impl)
+[[loom::priority(1)]]
+void qwen_tts_lin_mtp_m2_fb(
+    loom::type::buffer<const BFloat> input,
+    loom::type::buffer<const BFloat> mtp_w,
+    loom::type::buffer<const BFloat> mtp_b,
+    loom::type::buffer<BFloat> output) {
+  linear_body<1024, 2048, true, 0>(input, mtp_w, mtp_b, mtp_w, output, Index{2});
+}
+
+LOOM_DEVICE LOOM_TEMPLATE_DEF(qwen_tts_lin_mtp_m2_impl)
+[[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]
+void qwen_tts_lin_mtp_m2_w32(
+    loom::type::buffer<const BFloat> input,
+    loom::type::buffer<const BFloat> mtp_w,
+    loom::type::buffer<const BFloat> mtp_b,
+    loom::type::buffer<BFloat> output)
+    [[loom::where(loom::target::subgroup::size() == 32u)]] {
+  auto iv = loom::buffer::view<2, 2048>(input, {});
+  auto wv = loom::buffer::view<1024, 2048>(mtp_w, {});
+  auto bv = loom::buffer::view<1024>(mtp_b, {});
+  auto ov = loom::buffer::view<2, 1024>(output, {});
+  Index sub_lane = static_cast<Index>(loom::kernel::subgroup::lane_id());
+  Index wid = static_cast<Index>(loom::kernel::subgroup::id());
+  Index waves_per_wg = static_cast<Index>(loom::kernel::subgroup::count());
+  Index global_wave =
+      static_cast<Index>(loom::kernel::workgroup::id.x) * waves_per_wg + wid;
+  Index wave_stride =
+      static_cast<Index>(loom::kernel::workgroup::count.x) * waves_per_wg;
+  loom::assume(loom::predicate::range(sub_lane, 0, 31));
+  Float8 zero = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  constexpr long long kSteps = 2048 / 256;
+  Index k_off = global_wave % Index{kSteps};
+  for (Index row_base = global_wave * Index{2}; row_base < Index{1024};
+       row_base = row_base + wave_stride * Index{2}) {
+    Index r0 = row_base;
+    Index r1 = row_base + Index{1};
+    loom::assume(loom::predicate::range(r0, 0, 1022));
+    loom::assume(loom::predicate::range(r1, 1, 1023));
+    Float8 s00 = zero, s01 = zero, s10 = zero, s11 = zero;
+    for (Index ks = Index{0}; ks < Index{kSteps}; ks = ks + Index{1}) {
+      Index step = ks + k_off;
+      if (step >= Index{kSteps}) step = step - Index{kSteps};
+      Index c = step * Index{256} + sub_lane * Index{8};
+      loom::assume(loom::predicate::range(c, 0, 2040));
+      Float8 x0 = loom::convert<Float8>(
+          loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c}));
+      Float8 x1 = loom::convert<Float8>(
+          loom::vector::load<BFloat8>(iv, loom::type::indices{Index{1}, c}));
+      Float8 w0 = loom::convert<Float8>(
+          loom::vector::load<BFloat8>(wv, loom::type::indices{r0, c}));
+      Float8 w1 = loom::convert<Float8>(
+          loom::vector::load<BFloat8>(wv, loom::type::indices{r1, c}));
+      s00 = loom::vector::fmaf(w0, x0, s00);
+      s01 = loom::vector::fmaf(w0, x1, s01);
+      s10 = loom::vector::fmaf(w1, x0, s10);
+      s11 = loom::vector::fmaf(w1, x1, s11);
+    }
+    float res00 = loom::kernel::subgroup::reduce::addf(loom::vector::reduce::addf(s00, 0.0f));
+    float res01 = loom::kernel::subgroup::reduce::addf(loom::vector::reduce::addf(s01, 0.0f));
+    float res10 = loom::kernel::subgroup::reduce::addf(loom::vector::reduce::addf(s10, 0.0f));
+    float res11 = loom::kernel::subgroup::reduce::addf(loom::vector::reduce::addf(s11, 0.0f));
+    if (sub_lane == Index{0}) {
+      float b0 = static_cast<float>(loom::view::load(bv, r0));
+      float b1 = static_cast<float>(loom::view::load(bv, r1));
+      loom::view::store(linear_epilogue<true, 0>(res00, b0, 0.0f), ov, Index{0}, r0);
+      loom::view::store(linear_epilogue<true, 0>(res01, b0, 0.0f), ov, Index{1}, r0);
+      loom::view::store(linear_epilogue<true, 0>(res10, b1, 0.0f), ov, Index{0}, r1);
+      loom::view::store(linear_epilogue<true, 0>(res11, b1, 0.0f), ov, Index{1}, r1);
+    }
+  }
+}
+
+[[loom::kernel(config_decode_gemv<2, 2, 1024>),
+  loom::symbol("qwen_tts_lin_mtp_m2")]]
+void qwen_tts_lin_mtp_m2(
+    loom::type::buffer<const BFloat> input,
+    loom::type::buffer<const BFloat> mtp_w,
+    loom::type::buffer<const BFloat> mtp_b,
+    loom::type::buffer<BFloat> output) {
+  loom::template_apply<qwen_tts_lin_mtp_m2_impl>(input, mtp_w, mtp_b, output);
+}
+
 // --- Command kernels (read runtime token counts from work or launch arg) ---
 
 template <loom::type::size_type RowsN, loom::type::size_type ColsN,

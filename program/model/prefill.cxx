@@ -22,6 +22,11 @@ static loom::kernel::configuration config_tts_1024() {
   QWEN_TTS_LAUNCH_1024();
 }
 
+static loom::kernel::configuration config_tts_single_wg() {
+  unsigned wg = loom::target::subgroup::size();
+  return {{1u, 1u, 1u}, {wg, 1u, 1u}};
+}
+
 [[loom::kernel(config_tts_1024), loom::symbol("tts_prefill_embed_tokens")]]
 void tts_prefill_embed_tokens(loom::type::buffer<unsigned char> work,
                               loom::type::buffer<const unsigned char> requests,
@@ -248,7 +253,7 @@ void tts_copy_vec2048(loom::type::buffer<const BFloat> input,
   }
 }
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_store_talker_input")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_store_talker_input")]]
 void tts_store_talker_input(loom::type::buffer<unsigned char> work,
                             loom::type::buffer<unsigned char> streams,
                             loom::type::buffer<const BFloat> input) {
@@ -266,7 +271,7 @@ void tts_store_talker_input(loom::type::buffer<unsigned char> work,
   }
 }
 
-[[loom::kernel(config_tts_1024),
+[[loom::kernel(config_tts_single_wg),
   loom::symbol("tts_copy_talker_input_from_stream")]]
 void tts_copy_talker_input_from_stream(
     loom::type::buffer<unsigned char> work,
@@ -286,7 +291,7 @@ void tts_copy_talker_input_from_stream(
   }
 }
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_store_past_hidden")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_store_past_hidden")]]
 void tts_store_past_hidden(loom::type::buffer<unsigned char> work,
                            loom::type::buffer<unsigned char> streams,
                            loom::type::buffer<const BFloat> input) {
@@ -307,7 +312,7 @@ void tts_store_past_hidden(loom::type::buffer<unsigned char> work,
 
 // --- Code predictor input / codec embedding assembly --------------------
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_build_pred_input")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_build_pred_input")]]
 void tts_build_pred_input(loom::type::buffer<unsigned char> work,
                           loom::type::buffer<unsigned char> streams,
                           loom::type::buffer<BFloat> output) {
@@ -346,7 +351,7 @@ void tts_build_pred_input(loom::type::buffer<unsigned char> work,
   }
 }
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_pred_embed_token")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_pred_embed_token")]]
 void tts_pred_embed_token(loom::type::buffer<unsigned char> work,
                           loom::type::buffer<unsigned char> streams,
                           loom::type::buffer<const BFloat> codec_weight,
@@ -381,7 +386,7 @@ void tts_pred_embed_token(loom::type::buffer<unsigned char> work,
   }
 }
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_sum_codec_embeddings")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_sum_codec_embeddings")]]
 void tts_sum_codec_embeddings(
     loom::type::buffer<unsigned char> work,
     loom::type::buffer<unsigned char> streams,
@@ -488,7 +493,7 @@ void tts_sum_codec_embeddings(
 
 // Store the embedding of the token just sampled into output[0] for the next
 // code-predictor frame.
-[[loom::kernel(config_tts_1024), loom::symbol("tts_store_output_embedding")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_store_output_embedding")]]
 void tts_store_output_embedding(loom::type::buffer<unsigned char> work,
                                 loom::type::buffer<unsigned char> streams,
                                 loom::type::buffer<const BFloat> codec_weight,
