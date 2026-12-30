@@ -16,9 +16,9 @@ another machine, with a Radeon PRO W7900 and the SDK `ad1e21cf40`.
 
 - **Works:** the 1.7B CustomVoice model speaks on the GPU and on the CPU. One
   sentence, requested twice on each, gave the same audio both times.
-- **Same audio as before:** the codec's transposed convolutions have new
-  kernels. With them this sentence is still the same bit for bit, on gfx1151
-  and on the CPU.
+- **Same audio as before:** most of the codec's convolutions have new kernels.
+  With them this sentence is still the same bit for bit, on gfx1151 and on the
+  CPU.
 - **Speed:** not measured yet.
 - **Open:** GPU and CPU do not give the same audio: 2.96 s and 2.80 s for this
   sentence. The cause is not known.

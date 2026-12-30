@@ -1,8 +1,8 @@
 # Reuse record
 
 Our kernels at `c0f35bd` and the existing Loom code they were compared with, by reading, on 2026-12-30. Only the
-transposed convolutions have been replaced since. No candidate has been timed. A candidate replaces a kernel only if the
-PCM stays bit-identical and a paired timing shows the gain.
+codec's transposed and fused convolutions have been replaced since. No candidate has been timed. A candidate replaces a
+kernel only if the PCM stays bit-identical and a paired timing shows the gain.
 
 | Short name | Source | Revision |
 |---|---|---|
@@ -25,11 +25,9 @@ Ordered by the gain we expect. No profile exists yet, so the order may change.
    their row, subnormals and zeros. Counted in the 1.7B CustomVoice checkpoint, 78 of a million weights do not fit, at
    most 9 in a row. With row headers and records, these matrices take 75.4 % of their BF16 size
    (`tools/count_12bit_rows.py`).
-2. **The Strix Halo kernels' convolutions** for the codec, with one and seven taps: weights repacked at load time, and
-   larger tiles than ours. They use fused multiply-add, and with seven taps they add in another order. Both have to
-   change, as in the transposed convolutions.
-3. **Kokoro's vocoder convolutions** for the codec: each weight is loaded once for many neighboring output times, and
-   several loads are in flight before the first is used.
+2. **The Strix Halo kernels' staggered loads** for the same projections. There each wave starts its row at another block
+   of 256 columns, so that the waves do not all ask the same part of the memory at once. That also rotates the additions.
+   For our bits only the loads may rotate, and the sums have to be added in the old order.
 
 ## What has to stay
 
@@ -63,7 +61,8 @@ F32 weights, time-major. One launch decodes a whole window and carries no state 
 
 | Our kernels | Operation | Candidate | Decision and reason |
 |---|---|---|---|
-| `tts_codec_pre_conv`, `tts_codec_dec0*`, `tts_codec_b*_r_*` | Causal convolution with 1, 3 or 7 taps, dilation 1, 3 or 9 | Kokoro `linear_conv.cxx`: `conv_body`; `kokoro_paired_conv3`, comments only | **Adapt the loads.** Same F32 weights and the same order of channels and taps. Kokoro adds the bias last and stores channels first, so both have to change. Ours first copies inputs and weights to workgroup memory, in tiles of 32 output times and 4 output channels |
+| `tts_codec_dec0_snake`, `tts_codec_b*_r_*` | Causal convolution with 1 or 7 taps, dilation 1, 3 or 9, joined with SnakeBeta or the residual | Strix Halo kernels, `codec.cxx`: `f32_conv7_snake_tiled_body`, `f32_conv1_resadd_tiled_body` | **Adapted.** Tiles of 64 times by 32 channels, with input and weights in workgroup memory. With seven taps they repack the weights and add tap by tap. Ours adds channel by channel, so it copies all taps of 16 channels at once and needs no packing. Fused multiply-add became a multiply and an add |
+| Same, and `tts_codec_pre_conv` | Same, and 3 taps | Kokoro `linear_conv.cxx`: `conv_body`; `kokoro_paired_conv3`, comments only | **Not needed.** It loads each weight once for many output times, as the tiles do. It adds the bias last and stores channels first, so both would have to change. `tts_codec_pre_conv` keeps its small tiles: it has about 4 % of the multiplications of one `tts_codec_b1_r_d*` |
 | `tts_codec_up*`, `tts_codec_b*_tc` | Transposed convolution | Strix Halo kernels, `codec.cxx`: `f32_transconv_tiled_body` and its packers | **Adapted.** Weights repacked at load time, tiles of 64 times by 32 channels, and only the K / stride taps that count. Its order is ours already. Its fused multiply-add became a multiply and an add, which keeps our bits |
 | Same | Same | Kokoro `transpose_phases` | **Not needed.** It also goes straight to the taps that count, but it takes the channels in the outer loop and adds the bias last, so its order would have to change |
 | Both kinds | Same | Library `convolution.loom`, `convolution_matrix.loom`, *header only* | **Not suitable.** The first uses fused multiply-add, the second rounds its operands to BF16 |
