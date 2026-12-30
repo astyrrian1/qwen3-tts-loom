@@ -23,17 +23,19 @@ from device_guard import DeviceGuard, journal_cursor, new_run, stop_server
 from device_smoke import POOL, ROOT, inputs, wait_ready
 
 SAMPLES = 1920  # One frame: 80 ms at 24 kHz.
-FAMILY = {"amdgpu": "dispatch-events", "task": "host-execution"}  # The CPU cannot time launches as the GPU does.
+# The data to ask for, and what the statistics call their total and the rows of a kernel. The CPU cannot time launches
+# as the GPU does.
+PROFILE = {"amdgpu": ("dispatch-events", "dispatch_function_total", "dispatch"),
+           "task": ("host-execution", "host_execution_function_total", "host_execute")}
 MS = {"ns": 1e-6, "us": 1e-3, "ms": 1.0, "s": 1e3}
-TOTAL = re.compile(r"^\s*dispatch_function_total=([\d.]+) (ns|us|ms|s)$", re.M)
-ROW = re.compile(r"^\s*session=\d+ dispatch (\S+)\s+count=(\d+) total=([\d.]+) (ns|us|ms|s) avg=", re.M)
+TIME = r"([\d.]+) (ns|us|ms|s)"
 
 
 @contextmanager
 def profiled(run, sdk_bin, device, port):
     """device_smoke.serving with a profile. The server prints its statistics when it ends."""
-    flags = [f"--device_profiling_mode={FAMILY[device]},executable-metadata", "--device_profiling_flush_interval_ms=5",
-             "--print_device_statistics"]
+    flags = [f"--device_profiling_mode={PROFILE[device][0]},executable-metadata",
+             "--device_profiling_flush_interval_ms=5", "--print_device_statistics"]
     env = dict(os.environ, XDG_CACHE_HOME=str(run / "cache"))
     if device == "task":
         env.update(CUDA_VISIBLE_DEVICES="", HIP_VISIBLE_DEVICES="", ROCR_VISIBLE_DEVICES="")
@@ -48,13 +50,15 @@ def profiled(run, sdk_bin, device, port):
             stop_server(server)
 
 
-def kernels(log):
+def kernels(log, device):
     """[launches, milliseconds] of each kernel, the most expensive first. A kernel has one row per launch shape."""
-    totals = TOTAL.findall(log)
+    _, total_name, row_name = PROFILE[device]
+    totals = re.findall(rf"^\s*{total_name}={TIME}$", log, re.M)
+    found = re.findall(rf"^\s*session=\d+ {row_name} (\S+)\s+count=(\d+) total={TIME} avg=", log, re.M)
     if len(totals) != 1 or any(map(int, re.findall(r"dropped_records=(\d+)", log))):
         raise RuntimeError("the statistics are missing or incomplete")
     rows, rounding = {}, 0.001 * MS[totals[0][1]]
-    for name, count, time, unit in ROW.findall(log):
+    for name, count, time, unit in found:
         row = rows.setdefault(name, [0, 0.0])
         row[0] += int(count)
         row[1] += float(time) * MS[unit]
@@ -90,7 +94,7 @@ def main():
         with guard, profiled(run, args.sdk_bin, args.device, args.port) as server:
             wait_ready(url, server, guard)
             report["request"] = timed(url, args.case, expected["pcm_sha256"])
-        report["kernels"] = kernels((run / "serve.log").read_text(errors="replace"))
+        report["kernels"] = kernels((run / "serve.log").read_text(errors="replace"), args.device)
         report["passed"] = True
     finally:
         (run / "manifest.json").write_text(json.dumps(report, indent=2) + "\n")

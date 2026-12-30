@@ -19,7 +19,18 @@ import device_baseline
 import device_profile
 from smoke_tts import MODEL
 
+# As the CPU and the GPU print them, shortened.
 STATISTICS = """
+IREE HAL device statistics:
+  dispatch_function_total=0 ns
+  host_execution_function_total=3.500 ms
+  host_execution_queue_total=9.000 ms
+  session=1 host_execute_queue p=0 q=0 dispatch  count=54 total=3.500 ms avg=64.815 us operations=54 tiles=55296
+  session=1 host_execute qwen_tts_lin_q  count=40 total=2.000 ms avg=50.000 us tiles=40960 tile_sum=4.000 ms
+  session=1 host_execute qwen_tts_lin_q  count=10 total=500.000 us avg=50.000 us tiles=10240 tile_sum=1.000 ms
+  session=1 host_execute tts_codec_rope  count=4 total=1.000 ms avg=250.000 us tiles=4096 tile_sum=2.000 ms
+"""
+GPU_STATISTICS = """
 IREE HAL device statistics:
   dispatch_function_total=3.500 ms
   session=1 dispatch qwen_tts_lin_q  count=40 total=2.000 ms avg=50.000 us
@@ -176,7 +187,12 @@ class DeviceRunsTest(unittest.TestCase):
         error, report = self.profile()
         self.assertIsNone(error)
         self.assertTrue(report["passed"])
-        self.assertEqual(report["kernels"], {"qwen_tts_lin_q": [50, 2.5], "tts_codec_rope": [4, 1.0]})
+        rows = {"qwen_tts_lin_q": [50, 2.5], "tts_codec_rope": [4, 1.0]}
+        self.assertEqual(report["kernels"], rows)
+        self.assertEqual(device_profile.kernels(GPU_STATISTICS, "amdgpu"), rows)
+        for device, other in (("task", GPU_STATISTICS), ("amdgpu", STATISTICS)):
+            with self.subTest(device), self.assertRaises(RuntimeError):
+                device_profile.kernels(other, device)
 
     def test_profile_fails_with_other_pcm_or_incomplete_statistics(self):
         for options in ({"good": 0, "fault": "pcm"}, {"log": ""}, {"log": STATISTICS + "  dropped_records=3\n"},
