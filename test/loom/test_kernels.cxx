@@ -184,3 +184,108 @@ TEST_TRANSCONV_KERNEL(test_codec_b1_tc, 1536, 768, 16, 8, 4)
 TEST_TRANSCONV_KERNEL(test_codec_b2_tc, 768, 384, 10, 5, 32)
 TEST_TRANSCONV_KERNEL(test_codec_b3_tc, 384, 192, 8, 4, 160)
 TEST_TRANSCONV_KERNEL(test_codec_b4_tc, 192, 96, 6, 3, 640)
+
+// --- Fused convolutions --------------------------------------------------
+
+// The definition of a causal convolution with its residual and SnakeBeta, as
+// the kernels had it before the tiles. The production kernels must give the
+// same bits.
+template <loom::type::size_type CinN, loom::type::size_type CoutN,
+          loom::type::size_type KernelN, loom::type::size_type DilationN,
+          int Scale, bool HasResidual, bool PostSnake>
+[[loom::inline]] void test_conv_fused_body(
+    loom::type::buffer<unsigned char> work,
+    loom::type::buffer<const float> input,
+    loom::type::buffer<const float> weight,
+    loom::type::buffer<const float> bias,
+    loom::type::buffer<const float> residual,
+    loom::type::buffer<const float> alpha,
+    loom::type::buffer<const float> beta,
+    loom::type::buffer<float> output) {
+  constexpr long long kCinV = static_cast<long long>(CinN);
+  constexpr long long kCoutV = static_cast<long long>(CoutN);
+  constexpr long long kKV = static_cast<long long>(KernelN);
+  constexpr long long kDV = static_cast<long long>(DilationN);
+  Index tokens = codec_decode_window(work) * Index{Scale};
+  loom::assume(loom::predicate::range(tokens, 1, kDecodeMaxWindow * 1920));
+  auto iv = loom::buffer::view<loom::type::dynamic, CinN>(
+      input, loom::type::indices{tokens});
+  auto ov = loom::buffer::view<loom::type::dynamic, CoutN>(
+      output, loom::type::indices{tokens});
+  auto wv = loom::buffer::view<CoutN, CinN, KernelN>(weight, {});
+  auto bv = loom::buffer::view<CoutN>(bias, {});
+  Index lanes = static_cast<Index>(loom::kernel::workgroup::size.x);
+  Index lane = static_cast<Index>(loom::kernel::workitem::id.x);
+  Index blocks = (tokens + lanes - Index{1}) / lanes;
+  Index total = blocks * Index{kCoutV};
+  Index task_stride = static_cast<Index>(loom::kernel::workgroup::count.x);
+  for (Index task = static_cast<Index>(loom::kernel::workgroup::id.x);
+       task < total; task = task + task_stride) {
+    loom::assume(loom::predicate::lt(task, total));
+    Index co = task % Index{kCoutV};
+    Index block = task / Index{kCoutV};
+    loom::assume(loom::predicate::range(co, 0, kCoutV - 1));
+    loom::assume(loom::predicate::lt(block, blocks));
+    Index t = block * lanes + lane;
+    if (t < tokens) {
+      loom::assume(loom::predicate::lt(t, tokens));
+      float acc = loom::view::load(bv, co);
+      for (Index ci = Index{0}; ci < Index{kCinV}; ci = ci + Index{1}) {
+        loom::assume(loom::predicate::range(ci, 0, kCinV - 1));
+        for (Index kk = Index{0}; kk < Index{kKV}; kk = kk + Index{1}) {
+          Index off = (Index{kKV} - Index{1} - kk) * Index{kDV};
+          Index src_t = t - off;
+          if (t >= off && src_t < tokens) {
+            loom::assume(loom::predicate::range(
+                src_t, 0, kDecodeMaxWindow * 1920 - 1));
+            float x = loom::view::load(iv, src_t, ci);
+            float w = loom::view::load(wv, co, ci, kk);
+            acc = acc + x * w;
+          }
+        }
+      }
+      if constexpr (HasResidual) {
+        auto rv = loom::buffer::view<loom::type::dynamic, CoutN>(
+            residual, loom::type::indices{tokens});
+        acc = loom::view::load(rv, t, co) + acc;
+      }
+      if constexpr (PostSnake) {
+        auto av = loom::buffer::view<CoutN>(alpha, {});
+        auto betav = loom::buffer::view<CoutN>(beta, {});
+        float a = loom::scalar::approximate::expf(loom::view::load(av, co));
+        float b = loom::scalar::approximate::expf(loom::view::load(betav, co));
+        float s = loom::scalar::approximate::sinf(acc * a);
+        acc = acc + (s * s) / (b + 1.0e-9f);
+      }
+      loom::view::store(acc, ov, t, co);
+    }
+  }
+}
+
+#define TEST_CONV_FUSED_KERNEL(sym, Cin, Cout, K, Dil, Scale, Residual,    \
+                               Snake)                                      \
+  [[loom::kernel(config_tts_codec), loom::symbol(#sym)]]                   \
+  void sym(loom::type::buffer<unsigned char> work,                         \
+           loom::type::buffer<const float> input,                          \
+           loom::type::buffer<const float> weight,                         \
+           loom::type::buffer<const float> bias,                           \
+           loom::type::buffer<const float> residual,                       \
+           loom::type::buffer<const float> alpha,                          \
+           loom::type::buffer<const float> beta,                           \
+           loom::type::buffer<float> output) {                             \
+    test_conv_fused_body<Cin, Cout, K, Dil, Scale, Residual, Snake>(       \
+        work, input, weight, bias, residual, alpha, beta, output);         \
+  }
+
+TEST_CONV_FUSED_KERNEL(test_codec_dec0_snake, 1024, 1536, 7, 1, 4, false, true)
+TEST_CONV_FUSED_KERNEL(test_codec_b1_r_d1_c1_snake, 768, 768, 7, 1, 32, false,
+                       true)
+TEST_CONV_FUSED_KERNEL(test_codec_b2_r_d3_c1_snake, 384, 384, 7, 3, 160, false,
+                       true)
+TEST_CONV_FUSED_KERNEL(test_codec_b3_r_d9_c1_snake, 192, 192, 7, 9, 640, false,
+                       true)
+TEST_CONV_FUSED_KERNEL(test_codec_b4_r_d9_c1_snake, 96, 96, 7, 9, 1920, false,
+                       true)
+TEST_CONV_FUSED_KERNEL(test_codec_b1_r_c2_add, 768, 768, 1, 1, 32, true, false)
+TEST_CONV_FUSED_KERNEL(test_codec_b4_r_c2_add_snake, 96, 96, 1, 1, 1920, true,
+                       true)

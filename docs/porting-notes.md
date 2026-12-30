@@ -807,6 +807,41 @@ pass. Six of them are new. They run the packers and kernels at their real shapes
 with random inputs and compare them bit by bit with the old body. The gfx11 body
 runs only on the GPU. All 499 compile reports pass. Nothing is timed.
 
+## Fused convolutions in larger tiles (2026-12-30)
+
+The 21 convolutions that are joined with SnakeBeta or with the residual have new
+kernels: `tts_codec_dec0_snake`, the twelve `tts_codec_b*_r_d*_c1_snake`, and
+the eight `tts_codec_b*_r_c2_add` and `tts_codec_b*_r_c2_add_snake`. The tiles
+come from `2f5a159` again. With seven taps, those kernels repack the weights and
+add tap by tap, and all of them round once per term, so they give other bits.
+
+- **Tiles:** on gfx11 a workgroup of four waves computes 64 times by 32
+  channels. It copies 16 input channels at a time to workgroup memory, with all
+  their taps. The old body had tiles of 32 times by 4 channels. Other targets
+  use a portable body with one lane per output sample.
+- **Weights:** they load unchanged. In [Cout, Cin, K] the taps of 16 channels
+  already lie side by side.
+- **Order of the additions, as before:** bias, input channels, taps. Multiply
+  and add round separately, and SnakeBeta still divides. For a tap before the
+  first input, the gfx11 body adds `0 * w` where the old one skipped the tap.
+  That can only turn a sum of -0 into +0, and no bias of the 1.7B CustomVoice
+  codec is zero.
+- **Residual:** four of the kernels write their output over the residual. Each
+  lane reads only the residual samples that it writes itself.
+
+**No GPU has run these kernels yet.** Checked without one:
+
+- All 17 unit tests pass on the CPU. Seven are new: they compare the portable
+  body bit by bit with the old formula, at real shapes with random inputs.
+- The gfx11 body, compiled for gfx11 and run in the kernel interpreter of
+  loom-skills, gives the bits of the old formula at five small shapes, without a
+  race or an access out of bounds.
+- Twelve deliberate mistakes in copies of the kernels, such as a fused
+  multiply-add or a missing barrier, each fail the tests that they should fail.
+- All 499 compile reports pass, and exactly these 21 GPU kernels changed.
+
+Nothing is timed.
+
 ## Remaining limits and follow-ups
 
 - **Base transcript-conditioned clone (ICL):** ABI 2 upload has no transcript
