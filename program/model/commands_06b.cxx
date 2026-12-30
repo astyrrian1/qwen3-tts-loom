@@ -735,45 +735,30 @@ void qwen_tts_predictor_06b(
     auto dw_base = loom::command::base(dw);
     auto h_const = loom::buffer::cast<const BFloat>(pred_h2);
     auto n_const = loom::buffer::cast<const BFloat>(pred_n2);
-    loom::kernel::launch<qwen_tts_pred_rmsnorm>(
-        work, h_const, loom::command::base(ln1), pred_n2, 2);
-    loom::kernel::launch<qwen_tts_lin_pq>(
-        work, n_const, qw_base, qw_base, qw_base, pred_q2, 2);
-    loom::kernel::launch<qwen_tts_lin_pkv>(
-        work, n_const, kw_base, kw_base, kw_base, pred_k2, 2);
-    loom::kernel::launch<qwen_tts_lin_pkv>(
-        work, n_const, vw_base, vw_base, vw_base, pred_v2, 2);
-    loom::kernel::launch<qwen_tts_dec_q_prepare>(
-        work, pred_q2, loom::command::base(qn), pred_qp2, 2, 0);
-    loom::kernel::launch<qwen_tts_dec_kv_prepare>(
-        work, pred_k2, pred_v2, loom::command::base(kn), streams,
-        layer_offset, 2, 0);
-    loom::kernel::launch<qwen_tts_dec_attn_weights>(
-        work, pred_qp2, streams, layer_offset, pred_aw2, 2, 0);
-    loom::kernel::launch<qwen_tts_dec_attn_values>(
-        work, loom::buffer::cast<const float>(pred_aw2), streams,
-        layer_offset, pred_a2, 2, 0);
-    loom::kernel::launch<qwen_tts_lin_po>(
-        work, loom::buffer::cast<const BFloat>(pred_a2), ow_base, ow_base,
-        h_const, pred_h2, 2);
-    loom::kernel::launch<qwen_tts_pred_rmsnorm>(
-        work, h_const, loom::command::base(ln2), pred_n2, 2);
-    loom::kernel::launch<qwen_tts_lin_pgate>(
-        work, n_const, gw_base, gw_base, gw_base, pred_gate2, 2);
-    loom::kernel::launch<qwen_tts_lin_pgate>(
-        work, n_const, uw_base, uw_base, uw_base, pred_up2, 2);
-    loom::kernel::launch<qwen_tts_pred_swiglu>(
-        work, loom::buffer::cast<const BFloat>(pred_gate2),
-        loom::buffer::cast<const BFloat>(pred_up2), pred_fc2, 2);
-    loom::kernel::launch<qwen_tts_lin_pdown>(
-        work, loom::buffer::cast<const BFloat>(pred_fc2), dw_base, dw_base,
-        h_const, pred_h2, 2);
+    loom::kernel::launch<qwen_tts_pred_rmsnorm_m2>(
+        h_const, loom::command::base(ln1), pred_n2);
+    loom::kernel::launch<qwen_tts_lin_pred_qkv_m2>(
+        n_const, qw_base, kw_base, vw_base, pred_q2, pred_k2, pred_v2);
+    loom::kernel::launch<qwen_tts_dec_qkv_rope_attn_m2>(
+        work, loom::buffer::cast<const BFloat>(pred_q2),
+        loom::buffer::cast<const BFloat>(pred_k2),
+        loom::buffer::cast<const BFloat>(pred_v2),
+        loom::command::base(qn), loom::command::base(kn),
+        streams, layer_offset, pred_a2);
+    loom::kernel::launch<qwen_tts_lin_po_m2>(
+        loom::buffer::cast<const BFloat>(pred_a2), ow_base, h_const, pred_h2);
+    loom::kernel::launch<qwen_tts_pred_rmsnorm_m2>(
+        h_const, loom::command::base(ln2), pred_n2);
+    loom::kernel::launch<qwen_tts_lin_pred_gateup_swiglu_m2>(
+        n_const, gw_base, uw_base, pred_fc2);
+    loom::kernel::launch<qwen_tts_lin_pdown_m2>(
+        loom::buffer::cast<const BFloat>(pred_fc2), dw_base, h_const, pred_h2);
   }
   auto lm0 = loom::command::parameter<loom::type::shape<2048, 1024>, const BFloat>(
       parameters, "talker.code_predictor.lm_head.0.weight");
   auto lm0_base = loom::command::base(lm0);
-  loom::kernel::launch<qwen_tts_pred_rmsnorm>(
-      work, loom::buffer::cast<const BFloat>(pred_h2), pred_norm_base, pred_n2, 2);
+  loom::kernel::launch<qwen_tts_pred_rmsnorm_m2>(
+      loom::buffer::cast<const BFloat>(pred_h2), pred_norm_base, pred_n2);
   loom::kernel::launch<qwen_tts_select_last>(
       work, loom::buffer::cast<const BFloat>(pred_n2), pred_last, 2, 1024);
   loom::kernel::launch<qwen_tts_lin_plm_decode>(
