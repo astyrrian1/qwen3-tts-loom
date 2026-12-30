@@ -786,7 +786,7 @@ same server/card/params (`scratch/bench_gpu_opt3_sm.json`,
 ## Strix Halo (`gfx1151`) optimization passes (Passes 1–4)
 
 Targeted optimization passes on `feat/0.6b-customvoice` over baseline
-`62bf53a`, keeping native BF16 talker/predictor and native F32 speech-tokenizer
+the unoptimized `custom-0.6b` baseline, keeping native BF16 talker/predictor and native F32 speech-tokenizer
 precision, zero extra resident VRAM, and full `x86:avx2` / non-`gfx11`
 portability:
 
@@ -794,7 +794,7 @@ portability:
   (`gfx1151`, 40 CUs, ~228 GB/s unified LPDDR5X), `loom-serve` with
   `--preset=custom-0.6b --pool_backing=elastic --memory_bytes=4800000000
   --workers=8 --device=amdgpu://0?completion_spin_ns=2000000`.
-- **Pass 1 (`872ef58`) — Sampler + Transposed Convs:**
+- **Pass 1 — Sampler + Transposed Convs:**
   - `program/model/prefill.cxx`: 256-thread (8-wave) register-resident top-K
     sampler (`8` logits/thread Predictor, `12` logits/thread Talker, 0 spills,
     100% occupancy) with `O(frame)` LDS seen-flag table, `subgroup::reduce`
@@ -806,10 +806,10 @@ portability:
     4-wave (128-thread) `64x32x16` (`4x4` FMA) phase-decomposed GEMM (`45`
     VGPRs, `6.4 KB` LDS, 100% occupancy). Transposed-conv GPU time:
     `5,018.2 ms -> 49.1 ms` (`102.2x`).
-  - Golden PCM vs `62bf53a`: exact byte length (`284,160 B`), max 1 LSB int16
+  - Golden PCM vs baseline: exact byte length (`284,160 B`), max 1 LSB int16
     diff (FMA single rounding), `96.85 dB` SNR (greedy) / `98.12 dB` SNR
     (`seed=42`), confirming 100% bit-exact token sampling.
-- **Pass 2 (`447d7b8`) — BF16 Decode & Small-M GEMVs:**
+- **Pass 2 — BF16 Decode & Small-M GEMVs:**
   - `program/model/linear.cxx`, `commands_06b.cxx`, `commands.cxx`: dedicated
     lean `M=1` wave32 decode kernels (`po_decode`, `pdown_decode`, `plm_decode`,
     `codec_head_06b_decode`, `o_decode`, `down_decode`, `codec_head_decode`;
@@ -826,7 +826,7 @@ portability:
     that K-staggering and `tokens == 2` vectorization alter FP32 accumulation
     order by ~0.5 ULP in BF16 (shifting borderline autoregressive trajectories);
     ASR round-trip verification confirms 0.0% WER on greedy and `seed=42`.
-- **Pass 3 (`42ea615`) — Dilated Conv7, Pointwise Conv1+ResAdd, and Readout:**
+- **Pass 3 — Dilated Conv7, Pointwise Conv1+ResAdd, and Readout:**
   - `program/model/weights.loom`, `codec.cxx`, `commands.cxx`: extended
     load-time packing to all 13 `conv7` decoder weights (`[Cout, Cin, 7] ->
     [7, Cout, Cin]`; 19 packed tensors total, `11.1 ms` one-time startup pack,
@@ -840,11 +840,11 @@ portability:
   - Bucket 2 GPU time dropped `1,953.1 ms -> 234.2 ms` (`8.34x`). Pass 3 vs
     Pass 2 PCM: exact length, max 1 LSB diff, `96.13 dB` (greedy) / `92.56 dB`
     (`seed=42`) SNR.
-- **Pass 4 (`b60ce27`) — First-Chunk Latency (`kDecodeFirstFrames = 4`):**
+- **Pass 4 — First-Chunk Latency (`kDecodeFirstFrames = 4`):**
   - `program/model/model.h`: reduced `kDecodeFirstFrames` from `8` (0.64 s) to
     `4` (0.32 s) while keeping `kDecodeChunkFrames = 16` (1.28 s) and
     `kDecodeCompactContext = 10`.
-  - Seam continuity vs `42ea615` (`kDecodeFirstFrames = 8`) on both
+  - Seam continuity vs Pass 3 (`kDecodeFirstFrames = 8`) on both
     `short_greedy` (`155,520` samples) and `short_seed42` (`134,400` samples):
     **100% bit-exact** (`0` differing samples across the full waveform and the
     chunk-1/chunk-2 seam window `[7600:7760]`, `inf dB` SNR, identical step at
