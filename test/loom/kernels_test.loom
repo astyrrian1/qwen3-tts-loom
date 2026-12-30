@@ -15,6 +15,22 @@ kernel.decl @test_sample_talker_prod() launch(%history: buffer, %codes: buffer, 
 kernel.decl @test_sample_talker_ref() launch(%history: buffer, %codes: buffer, %logits: buffer, %output: buffer, %frame_i: i32, %greedy: i32, %seed_lo: i32, %seed_hi: i32, %current: i32, %arg: i32)
 kernel.decl @test_sample_pred_prod() launch(%history: buffer, %codes: buffer, %logits: buffer, %output: buffer, %frame_i: i32, %greedy: i32, %seed_lo: i32, %seed_hi: i32, %current: i32, %arg: i32)
 kernel.decl @test_sample_pred_ref() launch(%history: buffer, %codes: buffer, %logits: buffer, %output: buffer, %frame_i: i32, %greedy: i32, %seed_lo: i32, %seed_hi: i32, %current: i32, %arg: i32)
+kernel.decl @test_fill_pseudo_bf16(%count: index) launch(%out: buffer, %count: index, %salt: i32)
+kernel.decl @test_gemv_po_ref(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_gemv_pdown_ref(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_gemv_plm_ref(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_gemv_kv_ref(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_gemv_gate_ref(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_swiglu_3072_ref(%count: index) launch(%gate: buffer, %up: buffer, %output: buffer, %count: index)
+kernel.decl @test_smallm_plain_prod(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_smallm_plain_ref(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_smallm_resid_prod(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_smallm_resid_ref(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @qwen_tts_lin_po_decode() launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer)
+kernel.decl @qwen_tts_lin_pdown_decode() launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer)
+kernel.decl @qwen_tts_lin_plm_decode() launch(%input: buffer, %weight: buffer, %output: buffer)
+kernel.decl @qwen_tts_lin_pred_qkv() launch(%input: buffer, %qw: buffer, %kw: buffer, %vw: buffer, %qo: buffer, %ko: buffer, %vo: buffer)
+kernel.decl @qwen_tts_lin_pred_gateup_swiglu() launch(%input: buffer, %gw: buffer, %uw: buffer, %output: buffer)
 
 check.case public @linear_plain_numeric {
   %x_f = check.file.read.npy path("fixtures/linear_small_input.npy") : tensor<5x9xf32>
@@ -252,5 +268,166 @@ check.case public @sampler_predictor_topk {
   kernel.launch @test_sample_pred_ref[](%hist, %codes_ref, %logits, %out_dummy, %frame, %greedy, %seed_lo, %seed_hi, %curr, %slot) : [](tensor<512xi32>, tensor<8192xi32>, tensor<2048xbf16>, tensor<1xi32>, i32, i32, i32, i32, i32, i32)
   kernel.launch @test_sample_pred_prod[](%hist, %codes_prod, %logits, %out_dummy, %frame, %greedy, %seed_lo, %seed_hi, %curr, %slot) : [](tensor<512xi32>, tensor<8192xi32>, tensor<2048xbf16>, tensor<1xi32>, i32, i32, i32, i32, i32, i32)
   check.expect.equal actual(%codes_prod) expected(%codes_ref) : tensor<8192xi32>
+  check.return
+}
+
+check.case public @gemv_decode_po_pdown_plm {
+  %t1 = check.literal value(1) : index
+  %c1024 = check.literal value(1024) : index
+  %c2048 = check.literal value(2048) : index
+  %c3072 = check.literal value(3072) : index
+  %w_po_n = check.literal value(2097152) : index
+  %w_pd_n = check.literal value(3145728) : index
+  %s1 = check.literal value(3) : i32
+  %s2 = check.literal value(7) : i32
+  %s3 = check.literal value(13) : i32
+  %s4 = check.literal value(19) : i32
+  %s5 = check.literal value(29) : i32
+  %s6 = check.literal value(31) : i32
+  %s7 = check.literal value(43) : i32
+
+  // 1) po_decode: 1024x2048 residual
+  %x_po = check.generate.fill value(0.0) : tensor<1x2048xbf16>
+  %w_po = check.generate.fill value(0.0) : tensor<1024x2048xbf16>
+  %a_po = check.generate.fill value(0.0) : tensor<1x1024xbf16>
+  %y_po_ref = check.generate.fill value(0.0) : tensor<1x1024xbf16>
+  %y_po_prod = check.generate.fill value(0.0) : tensor<1x1024xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%c2048](%x_po, %c2048, %s1) : [index](tensor<1x2048xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%w_po_n](%w_po, %w_po_n, %s2) : [index](tensor<1024x2048xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%c1024](%a_po, %c1024, %s3) : [index](tensor<1x1024xbf16>, index, i32)
+  kernel.launch @test_gemv_po_ref[%t1](%x_po, %w_po, %a_po, %y_po_ref, %t1) : [index](tensor<1x2048xbf16>, tensor<1024x2048xbf16>, tensor<1x1024xbf16>, tensor<1x1024xbf16>, index)
+  kernel.launch @qwen_tts_lin_po_decode[](%x_po, %w_po, %a_po, %y_po_prod) : [](tensor<1x2048xbf16>, tensor<1024x2048xbf16>, tensor<1x1024xbf16>, tensor<1x1024xbf16>)
+  check.expect.approximate actual(%y_po_prod) expected(%y_po_ref) atol(0.02) rtol(0.02) nan(different) : tensor<1x1024xbf16>, tensor<1x1024xbf16>
+
+  // 2) pdown_decode: 1024x3072 residual
+  %x_pd = check.generate.fill value(0.0) : tensor<1x3072xbf16>
+  %w_pd = check.generate.fill value(0.0) : tensor<1024x3072xbf16>
+  %y_pd_ref = check.generate.fill value(0.0) : tensor<1x1024xbf16>
+  %y_pd_prod = check.generate.fill value(0.0) : tensor<1x1024xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%c3072](%x_pd, %c3072, %s4) : [index](tensor<1x3072xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%w_pd_n](%w_pd, %w_pd_n, %s5) : [index](tensor<1024x3072xbf16>, index, i32)
+  kernel.launch @test_gemv_pdown_ref[%t1](%x_pd, %w_pd, %a_po, %y_pd_ref, %t1) : [index](tensor<1x3072xbf16>, tensor<1024x3072xbf16>, tensor<1x1024xbf16>, tensor<1x1024xbf16>, index)
+  kernel.launch @qwen_tts_lin_pdown_decode[](%x_pd, %w_pd, %a_po, %y_pd_prod) : [](tensor<1x3072xbf16>, tensor<1024x3072xbf16>, tensor<1x1024xbf16>, tensor<1x1024xbf16>)
+  check.expect.approximate actual(%y_pd_prod) expected(%y_pd_ref) atol(0.02) rtol(0.02) nan(different) : tensor<1x1024xbf16>, tensor<1x1024xbf16>
+
+  // 3) plm_decode: 2048x1024 plain
+  %x_lm = check.generate.fill value(0.0) : tensor<1x1024xbf16>
+  %w_lm = check.generate.fill value(0.0) : tensor<2048x1024xbf16>
+  %y_lm_ref = check.generate.fill value(0.0) : tensor<1x2048xbf16>
+  %y_lm_prod = check.generate.fill value(0.0) : tensor<1x2048xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%c1024](%x_lm, %c1024, %s6) : [index](tensor<1x1024xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%w_po_n](%w_lm, %w_po_n, %s7) : [index](tensor<2048x1024xbf16>, index, i32)
+  kernel.launch @test_gemv_plm_ref[%t1](%x_lm, %w_lm, %x_lm, %y_lm_ref, %t1) : [index](tensor<1x1024xbf16>, tensor<2048x1024xbf16>, tensor<1x1024xbf16>, tensor<1x2048xbf16>, index)
+  kernel.launch @qwen_tts_lin_plm_decode[](%x_lm, %w_lm, %y_lm_prod) : [](tensor<1x1024xbf16>, tensor<2048x1024xbf16>, tensor<1x2048xbf16>)
+  check.expect.approximate actual(%y_lm_prod) expected(%y_lm_ref) atol(0.02) rtol(0.02) nan(different) : tensor<1x2048xbf16>, tensor<1x2048xbf16>
+  check.return
+}
+
+check.case public @gemv_decode_pred_qkv {
+  %t1 = check.literal value(1) : index
+  %c1024 = check.literal value(1024) : index
+  %wq_n = check.literal value(2097152) : index
+  %wkv_n = check.literal value(1048576) : index
+  %s1 = check.literal value(5) : i32
+  %s2 = check.literal value(11) : i32
+  %s3 = check.literal value(17) : i32
+  %s4 = check.literal value(23) : i32
+  %x = check.generate.fill value(0.0) : tensor<1x1024xbf16>
+  %qw = check.generate.fill value(0.0) : tensor<2048x1024xbf16>
+  %kw = check.generate.fill value(0.0) : tensor<1024x1024xbf16>
+  %vw = check.generate.fill value(0.0) : tensor<1024x1024xbf16>
+  %qo_ref = check.generate.fill value(0.0) : tensor<1x2048xbf16>
+  %ko_ref = check.generate.fill value(0.0) : tensor<1x1024xbf16>
+  %vo_ref = check.generate.fill value(0.0) : tensor<1x1024xbf16>
+  %qo = check.generate.fill value(0.0) : tensor<1x2048xbf16>
+  %ko = check.generate.fill value(0.0) : tensor<1x1024xbf16>
+  %vo = check.generate.fill value(0.0) : tensor<1x1024xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%c1024](%x, %c1024, %s1) : [index](tensor<1x1024xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%wq_n](%qw, %wq_n, %s2) : [index](tensor<2048x1024xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%wkv_n](%kw, %wkv_n, %s3) : [index](tensor<1024x1024xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%wkv_n](%vw, %wkv_n, %s4) : [index](tensor<1024x1024xbf16>, index, i32)
+  kernel.launch @test_gemv_plm_ref[%t1](%x, %qw, %x, %qo_ref, %t1) : [index](tensor<1x1024xbf16>, tensor<2048x1024xbf16>, tensor<1x1024xbf16>, tensor<1x2048xbf16>, index)
+  kernel.launch @test_gemv_kv_ref[%t1](%x, %kw, %x, %ko_ref, %t1) : [index](tensor<1x1024xbf16>, tensor<1024x1024xbf16>, tensor<1x1024xbf16>, tensor<1x1024xbf16>, index)
+  kernel.launch @test_gemv_kv_ref[%t1](%x, %vw, %x, %vo_ref, %t1) : [index](tensor<1x1024xbf16>, tensor<1024x1024xbf16>, tensor<1x1024xbf16>, tensor<1x1024xbf16>, index)
+  kernel.launch @qwen_tts_lin_pred_qkv[](%x, %qw, %kw, %vw, %qo, %ko, %vo) : [](tensor<1x1024xbf16>, tensor<2048x1024xbf16>, tensor<1024x1024xbf16>, tensor<1024x1024xbf16>, tensor<1x2048xbf16>, tensor<1x1024xbf16>, tensor<1x1024xbf16>)
+  check.expect.approximate actual(%qo) expected(%qo_ref) atol(0.02) rtol(0.02) nan(different) : tensor<1x2048xbf16>, tensor<1x2048xbf16>
+  check.expect.approximate actual(%ko) expected(%ko_ref) atol(0.02) rtol(0.02) nan(different) : tensor<1x1024xbf16>, tensor<1x1024xbf16>
+  check.expect.approximate actual(%vo) expected(%vo_ref) atol(0.02) rtol(0.02) nan(different) : tensor<1x1024xbf16>, tensor<1x1024xbf16>
+  check.return
+}
+
+check.case public @gemv_decode_gateup_swiglu {
+  %t1 = check.literal value(1) : index
+  %c1024 = check.literal value(1024) : index
+  %c3072 = check.literal value(3072) : index
+  %wg_n = check.literal value(3145728) : index
+  %s1 = check.literal value(37) : i32
+  %s2 = check.literal value(41) : i32
+  %s3 = check.literal value(47) : i32
+  %x = check.generate.fill value(0.0) : tensor<1x1024xbf16>
+  %gw = check.generate.fill value(0.0) : tensor<3072x1024xbf16>
+  %uw = check.generate.fill value(0.0) : tensor<3072x1024xbf16>
+  %g_ref = check.generate.fill value(0.0) : tensor<1x3072xbf16>
+  %u_ref = check.generate.fill value(0.0) : tensor<1x3072xbf16>
+  %out_ref = check.generate.fill value(0.0) : tensor<1x3072xbf16>
+  %out_prod = check.generate.fill value(0.0) : tensor<1x3072xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%c1024](%x, %c1024, %s1) : [index](tensor<1x1024xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%wg_n](%gw, %wg_n, %s2) : [index](tensor<3072x1024xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%wg_n](%uw, %wg_n, %s3) : [index](tensor<3072x1024xbf16>, index, i32)
+  kernel.launch @test_gemv_gate_ref[%t1](%x, %gw, %x, %g_ref, %t1) : [index](tensor<1x1024xbf16>, tensor<3072x1024xbf16>, tensor<1x1024xbf16>, tensor<1x3072xbf16>, index)
+  kernel.launch @test_gemv_gate_ref[%t1](%x, %uw, %x, %u_ref, %t1) : [index](tensor<1x1024xbf16>, tensor<3072x1024xbf16>, tensor<1x1024xbf16>, tensor<1x3072xbf16>, index)
+  kernel.launch @test_swiglu_3072_ref[%c3072](%g_ref, %u_ref, %out_ref, %c3072) : [index](tensor<1x3072xbf16>, tensor<1x3072xbf16>, tensor<1x3072xbf16>, index)
+  kernel.launch @qwen_tts_lin_pred_gateup_swiglu[](%x, %gw, %uw, %out_prod) : [](tensor<1x1024xbf16>, tensor<3072x1024xbf16>, tensor<3072x1024xbf16>, tensor<1x3072xbf16>)
+  check.expect.approximate actual(%out_prod) expected(%out_ref) atol(0.02) rtol(0.02) nan(different) : tensor<1x3072xbf16>, tensor<1x3072xbf16>
+  check.return
+}
+
+check.case public @linear_vec_smallm_t2_and_t5 {
+  %t2 = check.literal value(2) : index
+  %t5 = check.literal value(5) : index
+  %x2_n = check.literal value(512) : index
+  %x5_n = check.literal value(1280) : index
+  %w_n = check.literal value(16384) : index
+  %a2_n = check.literal value(128) : index
+  %a5_n = check.literal value(320) : index
+  %s1 = check.literal value(53) : i32
+  %s2 = check.literal value(59) : i32
+  %s3 = check.literal value(61) : i32
+  %s4 = check.literal value(67) : i32
+  %s5 = check.literal value(71) : i32
+  %w = check.generate.fill value(0.0) : tensor<64x256xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%w_n](%w, %w_n, %s1) : [index](tensor<64x256xbf16>, index, i32)
+
+  // tokens = 2 (plain and residual)
+  %x2 = check.generate.fill value(0.0) : tensor<2x256xbf16>
+  %a2 = check.generate.fill value(0.0) : tensor<2x64xbf16>
+  %y2p_ref = check.generate.fill value(0.0) : tensor<2x64xbf16>
+  %y2p_prod = check.generate.fill value(0.0) : tensor<2x64xbf16>
+  %y2r_ref = check.generate.fill value(0.0) : tensor<2x64xbf16>
+  %y2r_prod = check.generate.fill value(0.0) : tensor<2x64xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%x2_n](%x2, %x2_n, %s2) : [index](tensor<2x256xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%a2_n](%a2, %a2_n, %s3) : [index](tensor<2x64xbf16>, index, i32)
+  kernel.launch @test_smallm_plain_ref[%t2](%x2, %w, %a2, %y2p_ref, %t2) : [index](tensor<2x256xbf16>, tensor<64x256xbf16>, tensor<2x64xbf16>, tensor<2x64xbf16>, index)
+  kernel.launch @test_smallm_plain_prod[%t2](%x2, %w, %a2, %y2p_prod, %t2) : [index](tensor<2x256xbf16>, tensor<64x256xbf16>, tensor<2x64xbf16>, tensor<2x64xbf16>, index)
+  check.expect.approximate actual(%y2p_prod) expected(%y2p_ref) atol(0.02) rtol(0.02) nan(different) : tensor<2x64xbf16>, tensor<2x64xbf16>
+  kernel.launch @test_smallm_resid_ref[%t2](%x2, %w, %a2, %y2r_ref, %t2) : [index](tensor<2x256xbf16>, tensor<64x256xbf16>, tensor<2x64xbf16>, tensor<2x64xbf16>, index)
+  kernel.launch @test_smallm_resid_prod[%t2](%x2, %w, %a2, %y2r_prod, %t2) : [index](tensor<2x256xbf16>, tensor<64x256xbf16>, tensor<2x64xbf16>, tensor<2x64xbf16>, index)
+  check.expect.approximate actual(%y2r_prod) expected(%y2r_ref) atol(0.02) rtol(0.02) nan(different) : tensor<2x64xbf16>, tensor<2x64xbf16>
+
+  // tokens = 5 (plain and residual)
+  %x5 = check.generate.fill value(0.0) : tensor<5x256xbf16>
+  %a5 = check.generate.fill value(0.0) : tensor<5x64xbf16>
+  %y5p_ref = check.generate.fill value(0.0) : tensor<5x64xbf16>
+  %y5p_prod = check.generate.fill value(0.0) : tensor<5x64xbf16>
+  %y5r_ref = check.generate.fill value(0.0) : tensor<5x64xbf16>
+  %y5r_prod = check.generate.fill value(0.0) : tensor<5x64xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%x5_n](%x5, %x5_n, %s4) : [index](tensor<5x256xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%a5_n](%a5, %a5_n, %s5) : [index](tensor<5x64xbf16>, index, i32)
+  kernel.launch @test_smallm_plain_ref[%t5](%x5, %w, %a5, %y5p_ref, %t5) : [index](tensor<5x256xbf16>, tensor<64x256xbf16>, tensor<5x64xbf16>, tensor<5x64xbf16>, index)
+  kernel.launch @test_smallm_plain_prod[%t5](%x5, %w, %a5, %y5p_prod, %t5) : [index](tensor<5x256xbf16>, tensor<64x256xbf16>, tensor<5x64xbf16>, tensor<5x64xbf16>, index)
+  check.expect.approximate actual(%y5p_prod) expected(%y5p_ref) atol(0.02) rtol(0.02) nan(different) : tensor<5x64xbf16>, tensor<5x64xbf16>
+  kernel.launch @test_smallm_resid_ref[%t5](%x5, %w, %a5, %y5r_ref, %t5) : [index](tensor<5x256xbf16>, tensor<64x256xbf16>, tensor<5x64xbf16>, tensor<5x64xbf16>, index)
+  kernel.launch @test_smallm_resid_prod[%t5](%x5, %w, %a5, %y5r_prod, %t5) : [index](tensor<5x256xbf16>, tensor<64x256xbf16>, tensor<5x64xbf16>, tensor<5x64xbf16>, index)
+  check.expect.approximate actual(%y5r_prod) expected(%y5r_ref) atol(0.02) rtol(0.02) nan(different) : tensor<5x64xbf16>, tensor<5x64xbf16>
   check.return
 }

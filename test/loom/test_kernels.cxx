@@ -389,3 +389,133 @@ void test_sample_pred_ref(loom::type::buffer<int> history,
                                              frame_i, greedy, seed_lo, seed_hi,
                                              current, arg);
 }
+
+// --- Pass 2: Wave32 M=1 GEMV, Fused GateUp+SwiGLU, and Small-M unit tests ---
+
+static loom::kernel::configuration test_config_scalar_lin(Index tokens) {
+  (void)tokens;
+  QWEN_TTS_LAUNCH_1024();
+}
+
+// Scalar reference oracle for any (RowsN, ColsN, Epilogue, tokens).
+template <loom::type::size_type RowsN, loom::type::size_type ColsN,
+          int Epilogue>
+[[loom::inline]] void test_linear_scalar_ref(
+    loom::type::buffer<const BFloat> input,
+    loom::type::buffer<const BFloat> weight,
+    loom::type::buffer<const BFloat> aux,
+    loom::type::buffer<BFloat> output, Index tokens) {
+  linear_scalar_dynamic(Index{static_cast<long long>(RowsN)},
+                        Index{static_cast<long long>(ColsN)}, Index{0},
+                        Index{Epilogue}, input, weight, weight, aux, output,
+                        tokens);
+}
+
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_fill_pseudo_bf16")]]
+void test_fill_pseudo_bf16(loom::type::buffer<BFloat> out, Index count,
+                           int salt) {
+  loom::assume(loom::predicate::range(count, 1, 8388608));
+  auto ov = loom::buffer::view<loom::type::dynamic>(
+      out, loom::type::indices{count});
+  for (Index i = grid_index(); i < count; i = i + grid_stride()) {
+    loom::assume(loom::predicate::lt(i, count));
+    int ii = loom::index::cast<int>(i);
+    int h = ((ii * 1103515245 + salt * 12345) >> 4) & 0xFF;
+    float v = (static_cast<float>(h) * (1.0f / 512.0f)) - 0.25f;
+    loom::view::store(static_cast<BFloat>(v), ov, i);
+  }
+}
+
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_gemv_po_ref")]]
+void test_gemv_po_ref(loom::type::buffer<const BFloat> input,
+                      loom::type::buffer<const BFloat> weight,
+                      loom::type::buffer<const BFloat> aux,
+                      loom::type::buffer<BFloat> output, Index tokens) {
+  test_linear_scalar_ref<1024, 2048, 2>(input, weight, aux, output, tokens);
+}
+
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_gemv_pdown_ref")]]
+void test_gemv_pdown_ref(loom::type::buffer<const BFloat> input,
+                         loom::type::buffer<const BFloat> weight,
+                         loom::type::buffer<const BFloat> aux,
+                         loom::type::buffer<BFloat> output, Index tokens) {
+  test_linear_scalar_ref<1024, 3072, 2>(input, weight, aux, output, tokens);
+}
+
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_gemv_plm_ref")]]
+void test_gemv_plm_ref(loom::type::buffer<const BFloat> input,
+                       loom::type::buffer<const BFloat> weight,
+                       loom::type::buffer<const BFloat> aux,
+                       loom::type::buffer<BFloat> output, Index tokens) {
+  test_linear_scalar_ref<2048, 1024, 0>(input, weight, aux, output, tokens);
+}
+
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_gemv_kv_ref")]]
+void test_gemv_kv_ref(loom::type::buffer<const BFloat> input,
+                      loom::type::buffer<const BFloat> weight,
+                      loom::type::buffer<const BFloat> aux,
+                      loom::type::buffer<BFloat> output, Index tokens) {
+  test_linear_scalar_ref<1024, 1024, 0>(input, weight, aux, output, tokens);
+}
+
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_gemv_gate_ref")]]
+void test_gemv_gate_ref(loom::type::buffer<const BFloat> input,
+                        loom::type::buffer<const BFloat> weight,
+                        loom::type::buffer<const BFloat> aux,
+                        loom::type::buffer<BFloat> output, Index tokens) {
+  test_linear_scalar_ref<3072, 1024, 0>(input, weight, aux, output, tokens);
+}
+
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_swiglu_3072_ref")]]
+void test_swiglu_3072_ref(loom::type::buffer<const BFloat> gate,
+                          loom::type::buffer<const BFloat> up,
+                          loom::type::buffer<BFloat> output, Index count) {
+  loom::assume(loom::predicate::range(count, 1, 65536));
+  auto gv = loom::buffer::view<loom::type::dynamic>(
+      gate, loom::type::indices{count});
+  auto uv = loom::buffer::view<loom::type::dynamic>(
+      up, loom::type::indices{count});
+  auto ov = loom::buffer::view<loom::type::dynamic>(
+      output, loom::type::indices{count});
+  for (Index i = grid_index(); i < count; i = i + grid_stride()) {
+    loom::assume(loom::predicate::lt(i, count));
+    float g = bf16_round(static_cast<float>(loom::view::load(gv, i)));
+    float act = bf16_round(g / (1.0f + loom::scalar::expf(-g)));
+    float u = static_cast<float>(loom::view::load(uv, i));
+    loom::view::store(static_cast<BFloat>(bf16_round(act * u)), ov, i);
+  }
+}
+
+// Small-M production wrapper exercising linear_body -> qwen_tts_linear_tile
+// (dispatches to linear_vec_smallm_dynamic on gfx11 wave32, scalar on CPU).
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_smallm_plain_prod")]]
+void test_smallm_plain_prod(loom::type::buffer<const BFloat> input,
+                            loom::type::buffer<const BFloat> weight,
+                            loom::type::buffer<const BFloat> aux,
+                            loom::type::buffer<BFloat> output, Index tokens) {
+  linear_body<64, 256, false, 0>(input, weight, weight, aux, output, tokens);
+}
+
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_smallm_plain_ref")]]
+void test_smallm_plain_ref(loom::type::buffer<const BFloat> input,
+                           loom::type::buffer<const BFloat> weight,
+                           loom::type::buffer<const BFloat> aux,
+                           loom::type::buffer<BFloat> output, Index tokens) {
+  test_linear_scalar_ref<64, 256, 0>(input, weight, aux, output, tokens);
+}
+
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_smallm_resid_prod")]]
+void test_smallm_resid_prod(loom::type::buffer<const BFloat> input,
+                            loom::type::buffer<const BFloat> weight,
+                            loom::type::buffer<const BFloat> aux,
+                            loom::type::buffer<BFloat> output, Index tokens) {
+  linear_body<64, 256, false, 2>(input, weight, weight, aux, output, tokens);
+}
+
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_smallm_resid_ref")]]
+void test_smallm_resid_ref(loom::type::buffer<const BFloat> input,
+                           loom::type::buffer<const BFloat> weight,
+                           loom::type::buffer<const BFloat> aux,
+                           loom::type::buffer<BFloat> output, Index tokens) {
+  test_linear_scalar_ref<64, 256, 2>(input, weight, aux, output, tokens);
+}
