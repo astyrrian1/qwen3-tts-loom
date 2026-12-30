@@ -780,7 +780,7 @@ same server/card/params (`scratch/bench_gpu_opt3_sm.json`,
   - Full V1 oracle, V3 28-case ASR loop-back, V4 blind listening, and V5
     serving latency/RTF benchmarks for `custom-0.6b` are not yet recorded.
 
-## Strix Halo (`gfx1151`) optimization passes (Passes 1–3)
+## Strix Halo (`gfx1151`) optimization passes (Passes 1–4)
 
 Targeted optimization passes on `feat/0.6b-customvoice` over baseline
 `62bf53a`, keeping native BF16 talker/predictor and native F32 speech-tokenizer
@@ -823,7 +823,7 @@ portability:
     that K-staggering and `tokens == 2` vectorization alter FP32 accumulation
     order by ~0.5 ULP in BF16 (shifting borderline autoregressive trajectories);
     ASR round-trip verification confirms 0.0% WER on greedy and `seed=42`.
-- **Pass 3 (HEAD) — Dilated Conv7, Pointwise Conv1+ResAdd, and Readout:**
+- **Pass 3 (`42ea615`) — Dilated Conv7, Pointwise Conv1+ResAdd, and Readout:**
   - `program/model/weights.loom`, `codec.cxx`, `commands.cxx`: extended
     load-time packing to all 13 `conv7` decoder weights (`[Cout, Cin, 7] ->
     [7, Cout, Cin]`; 19 packed tensors total, `11.1 ms` one-time startup pack,
@@ -837,10 +837,19 @@ portability:
   - Bucket 2 GPU time dropped `1,953.1 ms -> 234.2 ms` (`8.34x`). Pass 3 vs
     Pass 2 PCM: exact length, max 1 LSB diff, `96.13 dB` (greedy) / `92.56 dB`
     (`seed=42`) SNR.
+- **Pass 4 (HEAD) — First-Chunk Latency (`kDecodeFirstFrames = 4`):**
+  - `program/model/model.h`: reduced `kDecodeFirstFrames` from `8` (0.64 s) to
+    `4` (0.32 s) while keeping `kDecodeChunkFrames = 16` (1.28 s) and
+    `kDecodeCompactContext = 10`.
+  - Seam continuity vs `42ea615` (`kDecodeFirstFrames = 8`) on both
+    `short_greedy` (`155,520` samples) and `short_seed42` (`134,400` samples):
+    **100% bit-exact** (`0` differing samples across the full waveform and the
+    chunk-1/chunk-2 seam window `[7600:7760]`, `inf dB` SNR, identical step at
+    `7679 -> 7680`).
 - **End-to-end unprofiled `custom-0.6b` results (`bench_tts.py --warm-repeats 3`):**
-  - `short`: TTFA p50 `523.4 -> 194.3 ms` (`-62.9%`), RTF p50 `0.943–0.959 -> 0.288` (`3.47x RT`).
-  - `medium`: TTFA p50 `492.8 -> 197.6 ms` (`-59.9%`), RTF p50 `0.967 -> 0.290` (`3.45x RT`).
-  - Normalized HAL GPU time: `939.4 -> 287.2 ms/s_audio` (`-69.4%`, `3.27x`).
+  - `short`: TTFA p50 `523.4 -> 110.5–122.9 ms` (`-76.5%` to `-78.9%`), RTF p50 `0.943–0.959 -> 0.303` (best `0.291`, `3.30x RT`).
+  - `medium`: TTFA p50 `492.8 -> 110.6 ms` (best `108.8 ms`, `-77.6%`), RTF p50 `0.967 -> 0.293` (best `0.291`, `3.41x RT`).
+  - Normalized HAL GPU time (Pass 3 profile): `939.4 -> 287.2 ms/s_audio` (`-69.4%`, `3.27x`).
 - **Verification & compile matrix:**
   - `test/run_loom_unit.py`: 17/17 pass on `amdgpu:gfx11-generic`
     (`--sanitizer=access`) and 17/17 pass on `x86:avx2` (`task`).
