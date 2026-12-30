@@ -28,6 +28,13 @@ for all six are in `/archive/manifests/assets.jsonl`, with per-file checksums in
 `/archive/manifests/checksums/`. Provenance is also recorded in the workspace
 `docs/setup.md` and `workspace.toml`.
 
+The two weight files of CustomVoice, for readers without that archive:
+
+| File at revision `0c0e3051` | Bytes | SHA-256 |
+| --- | ---: | --- |
+| `model.safetensors` | 3,833,402,552 | `38b1d5971bdbd982b561cccec982669a53b0537c3cf5e9bd4778ed07bb2f5137` |
+| `speech_tokenizer/model.safetensors` | 682,293,092 | `836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258` |
+
 - **Tokenizer asset:** `tokenizer.json` is sourced from the publisher's
   converted sibling `Qwen/Qwen3-ASR-1.7B-hf` @
   `bcd2b5b7f32b480ab5790554cfa8347f246a14f3` (sha256
@@ -877,19 +884,23 @@ keeps the arithmetic:
 - **`a * b + c` is no substitute**, because it rounds twice.
 - **A C++ helper with one scalar `fmaf` per lane was dropped.** It also rounds
   once, but it gave 34 of the 159 GPU kernels other machine code than
-  `vector.fmaf`, and `loom-serve` could not compile it for `x86-avx512`: too
-  few registers.
+  `vector.fmaf` (`tools/compare_gpu_objects.py`), and `loom-serve` could not
+  compile it for `x86-avx512`: too few registers.
 
 hrx-loom 0.3.0 cannot build this port. It has no exact F32 `expf` and `sinf`,
 and the approximate forms could change the audio.
 
 Checked: all 484 compile reports pass (159 kernels for `x86:avx512`,
 `x86:avx2` and `amdgpu:gfx11-generic`, and 7 control programs), and so do the 4
-unit tests on the CPU. CustomVoice speaks on the CPU and on gfx1151 (Strix
-Halo). One greedy sentence, twice on each, gave the same PCM both times, but the
-two devices differ: 67,200 and 71,040 samples. The cause was not traced. gfx1151
-took 3.4 s for these 2.96 s of audio, in one run that is no benchmark. The PCM
-was not compared with the W7900 results above.
+unit tests on the CPU. Name all three in `run_compile_reports.py --targets`: the
+default leaves out `x86:avx512`, which `loom-serve` picks on a CPU that has it.
+`run_loom_bench.py` was tried on the CPU only, with one kernel.
+
+CustomVoice speaks on the CPU and on gfx1151 (Strix Halo). One greedy sentence,
+twice on each, gave the same PCM both times, but the two devices differ: 67,200
+and 71,040 samples. The cause was not traced. gfx1151 took 3.4 s for these
+2.96 s of audio, in one run that is no benchmark. The PCM was not compared with
+the W7900 results above.
 
 ## Remaining limits and follow-ups
 
