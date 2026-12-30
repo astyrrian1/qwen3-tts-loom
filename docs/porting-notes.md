@@ -796,17 +796,16 @@ other bits; here the multiply and the add stay separate.
   channels and copies 16 input channels at a time to workgroup memory. Other
   targets use a portable body with one lane per output sample.
 - **Memory:** the most that the server's pool held rose from 4.31 to 4.62 GiB,
-  measured on the CPU.
+  on the CPU and on gfx1151.
 - **Order of the additions, as before:** bias, taps, input channels. For a tap
   before the first input, the gfx11 body adds `0 * w` where the old one skipped
   the tap. That can only turn a sum of -0 into +0.
 
-Checked on the CPU: the server's PCM for one sentence equals that of the old
-kernels, all 499 compile reports pass, and so do the 10 unit tests. Six of them
-are new. They run the packers and kernels at their real shapes with random
-inputs and compare them bit by bit with the old body. The gfx11 body does not
-run on a CPU. At three small shapes it gave the same bits in an interpreter for
-Loom IR. It has not run on a GPU yet, and nothing is timed.
+Checked on gfx1151 (Strix Halo) and on the CPU: the server's PCM for one
+sentence, spoken twice, equals that of the old kernels, and all 10 unit tests
+pass. Six of them are new. They run the packers and kernels at their real shapes
+with random inputs and compare them bit by bit with the old body. The gfx11 body
+runs only on the GPU. All 499 compile reports pass. Nothing is timed.
 
 ## Remaining limits and follow-ups
 
