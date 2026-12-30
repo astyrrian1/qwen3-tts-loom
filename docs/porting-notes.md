@@ -1,7 +1,8 @@
 # Qwen3-TTS-12Hz porting notes
 
 Status: **1.7B CustomVoice, VoiceDesign and Base (x-vector clone) implemented,
-validated, and served on gfx11 + x86:avx2 CPU** (2026-12-25). Human listening
+validated, and served on gfx11 + x86:avx2 CPU** (2026-12-25); **0.6B
+CustomVoice (`custom-0.6b`)** added on speech ABI 2 (2026-12-26). Human listening
 bake-off packet is delivered for V4; the final companion-voice choice remains a
 human/lead decision (see §Validation record).
 
@@ -155,7 +156,8 @@ statistics are F32; no quantization was introduced.
   1024→512, pre-conv 512→1024 k3, ConvNeXt upsampling (two stages ×4 and ×2,
   depthwise k7 + pointwise 4096→1024/1024→4096), SnakeBeta residual decoder
   stack at channel widths 768/384/192/96, final 96→1 k7 conv readout.
-- Streaming decode block geometry: first decode emits 8 frames (0.64 s), each
+- Streaming decode block geometry: first decode emits 4 frames (0.32 s;
+  reduced from 8 frames / 0.64 s in Pass 4), each
   later 16 native frames (1.28 s) with 72 frames of left context and maximum
   window 88 frames; output block capacity 30,720 samples; feedback/output
   capacity 16 + 30,720×4 = 122,896 bytes. Output is clamped to `[-1, 1]`,
@@ -735,15 +737,140 @@ same server/card/params (`scratch/bench_gpu_opt3_sm.json`,
   `zh_02` bit-exact 55.07 s/3.52 s (RTF 15.65), within noise of pass 2
   (the tiled path is gated on wave32 lanes; CPU keeps the scalar fallback).
 
+## 0.6B CustomVoice variant (`custom-0.6b`)
+
+- **Checkpoint / card origin:** `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` @
+  `85e237c12c027371202489a0ec509ded67b5e4b5` (`checkpoint_custom_06b` in
+  `model.json`). Exposed as variant `custom-0.6b` and preset `custom-0.6b`.
+- **Architecture and implementation (`program/model/commands_06b.cxx`, included
+  by `program/model/commands.cxx`):**
+  - Talker: `hidden_size = 1024` (`kTalkerDim06B`), `ffn = 3072`
+    (`kTalkerFfn06B`), 28 layers, 16 Q / 8 KV heads (`head_dim = 128`), BF16
+    native weights.
+  - Code predictor: 5-layer 1024-dim predictor across 15 codebooks; because
+    `kTalkerDim06B == kPredictorDim == 1024`, the MTP input is identity (no
+    `small_to_mtp_projection` linear layer).
+  - Defines 8 1024-dim kernels (`tts_prefill_assemble_06b`,
+    `tts_store_talker_input_06b`, `tts_copy_talker_input_from_stream_06b`,
+    `tts_store_past_hidden_06b`, `tts_build_pred_input_06b`,
+    `tts_pred_embed_token_06b`, `tts_sum_codec_embeddings_06b`,
+    `tts_store_output_embedding_06b`) and 3 command programs
+    (`qwen_tts_prefill_06b`, `qwen_tts_predictor_06b`, `qwen_tts_talker_06b`).
+- **Config dispatch (`program/service/speech/prepare.cxx`):**
+  - `custom-0.6b` configures `tts.variant_type = 0` and `tts.model_size = 1`.
+  - When `tts.model_size == 1`, `speech_prepare_v2` binds
+    `qwen_tts_prefill_06b`, `qwen_tts_predictor_06b`, and `qwen_tts_talker_06b`
+    while reusing `qwen_tts_decode` (the shared F32 12 Hz speech-tokenizer
+    decoder) and the speech ABI 2 control program.
+- **Assets (`parameter_06b/`, git-ignored):**
+  - `parameter_06b/model.safetensors`: `1,811,626,576` B
+  - `parameter_06b/speech_tokenizer.safetensors`: `682,293,092` B
+  - Exact `weights_bytes`: `2,493,919,668` B; shares `tokenizer.json` and the
+    11 `voice/custom/*.wav` CustomVoice tags (`serena`, `vivian`, `uncle_fu`,
+    `ryan`, `aiden`, `ono_anna`, `sohee`, `eric`, `dylan`, `vivian-zh`,
+    `ryan-zh`).
+- **Validation status (verified facts only):**
+  - `model.json` passes HRX `ModelCard.parse()` and preset selection for all
+    four presets (`custom`, `voicedesign`, `base`, `custom-0.6b`).
+  - `test/run_compile_reports.py` passes **357/357** checks with zero warnings
+    or errors on `x86:avx2` and `amdgpu:gfx1151` (167 kernel roots × 2 targets
+    = 334 including all 8 `*_06b` kernels; 7 control roots ×
+    `tts.model_size ∈ {0, 1}` = 14 on `vm:core`; 9 `command.def` `loom-link`
+    checks including `qwen_tts_prefill_06b`, `qwen_tts_predictor_06b`, and
+    `qwen_tts_talker_06b`).
+  - W7900 V5 and full-corpus V1 oracle, V3 28-case ASR loop-back, and V4
+    blind listening runs for `custom-0.6b` are not yet recorded (Strix Halo
+    `custom-0.6b` `bench_tts.py`, smoke, boundary, and spot ASR round-trip
+    results are recorded in the Strix Halo optimization section below).
+
+## Strix Halo (`gfx1151`) optimization passes (Passes 1–4)
+
+Targeted optimization passes on `feat/0.6b-customvoice` over baseline
+the unoptimized `custom-0.6b` baseline, keeping native BF16 talker/predictor and native F32 speech-tokenizer
+precision, zero extra resident VRAM, and full `x86:avx2` / non-`gfx11`
+portability:
+
+- **Hardware & serving command:** AMD Ryzen AI Max+ 395 / Radeon 8060S
+  (`gfx1151`, 40 CUs, ~228 GB/s unified LPDDR5X), `loom-serve` with
+  `--preset=custom-0.6b --pool_backing=elastic --memory_bytes=4800000000
+  --workers=8 --device=amdgpu://0?completion_spin_ns=2000000`.
+- **Pass 1 — Sampler + Transposed Convs:**
+  - `program/model/prefill.cxx`: 256-thread (8-wave) register-resident top-K
+    sampler (`8` logits/thread Predictor, `12` logits/thread Talker, 0 spills,
+    100% occupancy) with `O(frame)` LDS seen-flag table, `subgroup::reduce`
+    max/min, and double-buffered wave winners (1 LDS barrier per top-K iter).
+    Sampling GPU time: `1,034.7 ms -> 76.9 ms` (`13.5x`).
+  - `program/model/weights.loom`, `codec.cxx`, `commands.cxx`: load-time
+    `[Cin, Cout, K] -> [K, Cout, Cin]` F32 packing for all 6 transposed conv
+    weights (`@equals` exact key match + `@require` exact byte length) and
+    4-wave (128-thread) `64x32x16` (`4x4` FMA) phase-decomposed GEMM (`45`
+    VGPRs, `6.4 KB` LDS, 100% occupancy). Transposed-conv GPU time:
+    `5,018.2 ms -> 49.1 ms` (`102.2x`).
+  - Golden PCM vs baseline: exact byte length (`284,160 B`), max 1 LSB int16
+    diff (FMA single rounding), `96.85 dB` SNR (greedy) / `98.12 dB` SNR
+    (`seed=42`), confirming 100% bit-exact token sampling.
+- **Pass 2 — BF16 Decode & Small-M GEMVs:**
+  - `program/model/linear.cxx`, `commands_06b.cxx`, `commands.cxx`: dedicated
+    lean `M=1` wave32 decode kernels (`po_decode`, `pdown_decode`, `plm_decode`,
+    `codec_head_06b_decode`, `o_decode`, `down_decode`, `codec_head_decode`;
+    no WMMA compiled in, 44–74 VGPRs, 0 LDS, 0 spills, 100% occupancy),
+    fused-grid `QKV`, non-interleaved 2-row `GateUp+SwiGLU`, vectorized
+    `BFloat8` small-M (`2 <= tokens < 16`) GEMV, and `lds_wg_barrier()` in
+    WMMA publish.
+  - Per-wave K-step channel staggering (`k_off = global_wave % kSteps`)
+    eliminated 4,096 B power-of-2 memory-channel / MALL bank conflicts on
+    `gfx1151`, raising effective bandwidth to `178–212 GB/s` (78–93% of bus
+    peak; `po_decode` `62.6 -> 21.6 us`, `pdown_decode` `58.6 -> 29.0 us`,
+    `pred_gateup_swiglu` `64.6–66.3 us` with zero separate `swiglu` dispatch).
+  - Bucket 3 GPU time dropped `369.0 -> 217.1 ms/s_audio` (`-41.2%`). Note
+    that K-staggering and `tokens == 2` vectorization alter FP32 accumulation
+    order by ~0.5 ULP in BF16 (shifting borderline autoregressive trajectories);
+    ASR round-trip verification confirms 0.0% WER on greedy and `seed=42`.
+- **Pass 3 — Dilated Conv7, Pointwise Conv1+ResAdd, and Readout:**
+  - `program/model/weights.loom`, `codec.cxx`, `commands.cxx`: extended
+    load-time packing to all 13 `conv7` decoder weights (`[Cout, Cin, 7] ->
+    [7, Cout, Cin]`; 19 packed tensors total, `11.1 ms` one-time startup pack,
+    zero extra resident VRAM at `2,267,832,320 B`).
+  - 4-wave `64x32x16` (`4x4` FMA) tiled dilated `conv7` looping `kk = 0..6`
+    outside `ci0` so `x_lds` stays `64x17` (`4.35 KB`) even at `d=9` (6.4 KB
+    total LDS, 46 VGPRs, 0 spills, 100% occupancy) with hoisted SnakeBeta,
+    matching 4-wave `64x32x16` pointwise `conv1 + resadd [+ SnakeBeta]`, and
+    4-wave coalesced LDS-staged `tts_codec_readout` (`38x96` input tiles +
+    `subgroup::reduce::addf<4>`, `50.2 ms -> 1.48 ms` = `33.9x`).
+  - Bucket 2 GPU time dropped `1,953.1 ms -> 234.2 ms` (`8.34x`). Pass 3 vs
+    Pass 2 PCM: exact length, max 1 LSB diff, `96.13 dB` (greedy) / `92.56 dB`
+    (`seed=42`) SNR.
+- **Pass 4 — First-Chunk Latency (`kDecodeFirstFrames = 4`):**
+  - `program/model/model.h`: reduced `kDecodeFirstFrames` from `8` (0.64 s) to
+    `4` (0.32 s) while keeping `kDecodeChunkFrames = 16` (1.28 s) and
+    `kDecodeCompactContext = 10`.
+  - Seam continuity vs Pass 3 (`kDecodeFirstFrames = 8`) on both
+    `short_greedy` (`155,520` samples) and `short_seed42` (`134,400` samples):
+    **100% bit-exact** (`0` differing samples across the full waveform and the
+    chunk-1/chunk-2 seam window `[7600:7760]`, `inf dB` SNR, identical step at
+    `7679 -> 7680`).
+- **End-to-end unprofiled `custom-0.6b` results (`bench_tts.py --warm-repeats 3`):**
+  - `short`: TTFA p50 `523.4 -> 110.5–122.9 ms` (`-76.5%` to `-78.9%`), RTF p50 `0.943–0.959 -> 0.303` (best `0.291`, `3.30x RT`).
+  - `medium`: TTFA p50 `492.8 -> 110.6 ms` (best `108.8 ms`, `-77.6%`), RTF p50 `0.967 -> 0.293` (best `0.291`, `3.41x RT`).
+  - Normalized HAL GPU time (Pass 3 profile): `939.4 -> 287.2 ms/s_audio` (`-69.4%`, `3.27x`).
+- **Verification & compile matrix:**
+  - `test/run_loom_unit.py`: 22/22 pass on `amdgpu:gfx11-generic`
+    (`--sanitizer=access`) and 22/22 pass on `x86:avx2` (`task`); `test/test_weights_policy.py`: 4/4 pass.
+  - `test/smoke_tts.py --preset custom-0.6b` and `test/tts_boundary.py --preset custom-0.6b`: all pass.
+  - `test/run_compile_reports.py`: 898/898 clean reports across
+    `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`,
+    `amdgpu:gfx90a`, and `x86:avx2` (`gfx12-generic`, `gfx942`, and `gfx90a`
+    are compile-only; runtime numbers are scoped to `gfx1151`).
+
 ## Remaining limits and follow-ups
 
 - **Base transcript-conditioned clone (ICL):** ABI 2 upload has no transcript
   field; implemented `x_vector_only_mode`. A future ABI extension or upload
   option should carry reference text plus codec-encoder reference codes for
   ICL quality; the x-vector path is already working and validated.
-- **0.6B CustomVoice/Base** checkpoints are archived but no 0.6B variant/preset
-  is implemented (model_size config exists; geometry/talker variants would be
-  a follow-up).
+- **0.6B Base:** `Qwen3-TTS-12Hz-0.6B-Base` checkpoint is archived but not
+  yet ported (`Qwen3-TTS-12Hz-0.6B-CustomVoice` is implemented as preset
+  `custom-0.6b`; see §0.6B CustomVoice variant above).
 - **`x86:scalar`** compiler math-policy gap LOWERING/034 confirmed; `x86:avx2`
   is the supported CPU reference.
 - **Human listening** (V4): lead reported no obvious output quality issues on

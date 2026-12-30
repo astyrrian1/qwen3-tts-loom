@@ -120,7 +120,7 @@ def save_wav(path, raw):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:18080")
-    parser.add_argument("--preset", choices=["custom", "voicedesign", "base"],
+    parser.add_argument("--preset", choices=["custom", "custom-0.6b", "voicedesign", "base"],
                         default="custom")
     parser.add_argument("--ref-wav", default=str(ROOT / "voice" / "base" / "reference.wav"))
     parser.add_argument("--wav-out", default="")
@@ -145,13 +145,13 @@ def main():
     # accept idle/preparing here and require ready after the first synthesis.
     print(f"PASS model metadata ({args.preset}): kind=speech registration=ready")
 
-    if args.preset == "custom":
+    if args.preset in ("custom", "custom-0.6b"):
         status, headers, raw = synthesize(
             url, "Hi there, you absolute muppet.", "ryan",
             "Dry and sarcastic.")
         assert status == 200, (status, raw[:300])
-        audio_headers_check(headers, "custom")
-        check_pcm("custom ryan", headers, raw)
+        audio_headers_check(headers, args.preset)
+        check_pcm(f"{args.preset} ryan", headers, raw)
         if args.wav_out:
             save_wav(args.wav_out, raw)
 
@@ -165,8 +165,8 @@ def main():
         if not args.quick:
             status, headers, raw_zh = synthesize(url, "你好，今天过得怎么样？", "vivian-zh")
             assert status == 200, (status, raw_zh[:300])
-            audio_headers_check(headers, "custom-zh")
-            check_pcm("custom vivian-zh", headers, raw_zh)
+            audio_headers_check(headers, f"{args.preset}-zh")
+            check_pcm(f"{args.preset} vivian-zh", headers, raw_zh)
 
     elif args.preset == "voicedesign":
         status, headers, raw = synthesize(

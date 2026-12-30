@@ -193,9 +193,8 @@ void qwen_tts_prefill(
       work, loom::buffer::cast<const BFloat>(normed), last_hidden, -1, 2048);
   loom::kernel::launch<tts_store_past_hidden>(
       work, streams, loom::buffer::cast<const BFloat>(last_hidden));
-  loom::kernel::launch<qwen_tts_lin_codec_head>(
-      work, loom::buffer::cast<const BFloat>(last_hidden), head_base, head_base,
-      head_base, logits, 1);
+  loom::kernel::launch<qwen_tts_lin_codec_head_decode>(
+      loom::buffer::cast<const BFloat>(last_hidden), head_base, logits);
   loom::kernel::launch<tts_sample_talker>(
       work, loom::buffer::cast<const unsigned char>(requests), streams,
       loom::buffer::cast<const BFloat>(logits), output, 0);
@@ -277,12 +276,6 @@ void qwen_tts_predictor(
   auto* pa1_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
       Index{kTalkerDim});
   auto pred_a1 = loom::buffer::root(pa1_storage);
-  auto* pg1_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
-      Index{kPredictorFfn});
-  auto pred_gate1 = loom::buffer::root(pg1_storage);
-  auto* pu1_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
-      Index{kPredictorFfn});
-  auto pred_up1 = loom::buffer::root(pu1_storage);
   auto* pf1_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
       Index{kPredictorFfn});
   auto pred_fc1 = loom::buffer::root(pf1_storage);
@@ -417,9 +410,8 @@ void qwen_tts_predictor(
       2);
   loom::kernel::launch<qwen_tts_select_last>(
       work, loom::buffer::cast<const BFloat>(pred_n2), pred_last, 2, 1024);
-  loom::kernel::launch<qwen_tts_lin_plm>(
-      work, loom::buffer::cast<const BFloat>(pred_last), lm0_base, lm0_base,
-      lm0_base, pred_logits, 1);
+  loom::kernel::launch<qwen_tts_lin_plm_decode>(
+      loom::buffer::cast<const BFloat>(pred_last), lm0_base, pred_logits);
   loom::kernel::launch<tts_sample_predictor>(
       work, requests_const, streams, loom::buffer::cast<const BFloat>(pred_logits),
       1);
@@ -507,28 +499,22 @@ void qwen_tts_predictor(
       loom::kernel::launch<qwen_tts_dec_decode_attn_stage2>(
           work, streams, layer_offset, partial_out, partial_max, partial_sum,
           attn_weights, pred_a1, pos_i);
-      loom::kernel::launch<qwen_tts_lin_po>(
-          work, loom::buffer::cast<const BFloat>(pred_a1), ow_base, ow_base,
-          h_const, pred_h1, 1);
+      loom::kernel::launch<qwen_tts_lin_po_decode>(
+          loom::buffer::cast<const BFloat>(pred_a1), ow_base, h_const, pred_h1);
       loom::kernel::launch<qwen_tts_pred_rmsnorm>(
           work, h_const, loom::command::base(ln2), pred_n1, 1);
-      loom::kernel::launch<qwen_tts_lin_pred_gateup>(
-          n_const, gw_base, uw_base, pred_gate1, pred_up1);
-      loom::kernel::launch<qwen_tts_pred_swiglu>(
-          work, loom::buffer::cast<const BFloat>(pred_gate1),
-          loom::buffer::cast<const BFloat>(pred_up1), pred_fc1, 1);
-      loom::kernel::launch<qwen_tts_lin_pdown>(
-          work, loom::buffer::cast<const BFloat>(pred_fc1), dw_base, dw_base,
-          h_const, pred_h1, 1);
+      loom::kernel::launch<qwen_tts_lin_pred_gateup_swiglu>(
+          n_const, gw_base, uw_base, pred_fc1);
+      loom::kernel::launch<qwen_tts_lin_pdown_decode>(
+          loom::buffer::cast<const BFloat>(pred_fc1), dw_base, h_const, pred_h1);
     }
     loom::kernel::launch<qwen_tts_pred_rmsnorm>(
         work, loom::buffer::cast<const BFloat>(pred_h1), pred_norm_base,
         pred_n1, 1);
     loom::kernel::launch<qwen_tts_select_last>(
         work, loom::buffer::cast<const BFloat>(pred_n1), pred_last, 1, 1024);
-    loom::kernel::launch<qwen_tts_lin_plm>(
-        work, loom::buffer::cast<const BFloat>(pred_last), lm_base, lm_base,
-        lm_base, pred_logits, 1);
+    loom::kernel::launch<qwen_tts_lin_plm_decode>(
+        loom::buffer::cast<const BFloat>(pred_last), lm_base, pred_logits);
     loom::kernel::launch<tts_sample_predictor>(
         work, requests_const, streams,
         loom::buffer::cast<const BFloat>(pred_logits), next_slot_i);
@@ -627,12 +613,6 @@ void qwen_tts_talker(
   auto* ta_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
       Index{kTalkerDim});
   auto talker_attn = loom::buffer::root(ta_storage);
-  auto* tg_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
-      Index{kTalkerFfn});
-  auto talker_gate = loom::buffer::root(tg_storage);
-  auto* tu_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
-      Index{kTalkerFfn});
-  auto talker_up = loom::buffer::root(tu_storage);
   auto* tf_storage = loom::buffer::alloca<BFloat, loom::memory_space::global, 256>(
       Index{kTalkerFfn});
   auto talker_fc = loom::buffer::root(tf_storage);
@@ -702,19 +682,16 @@ void qwen_tts_talker(
     loom::kernel::launch<qwen_tts_dec_decode_attn_stage2>(
         work, streams, layer_offset, partial_out, partial_max, partial_sum,
         attn_weights, talker_attn, -1);
-    loom::kernel::launch<qwen_tts_lin_o>(
-        work, loom::buffer::cast<const BFloat>(talker_attn), ow_base, ow_base,
-        h_const, talker_hidden, 1);
+    loom::kernel::launch<qwen_tts_lin_o_decode>(
+        loom::buffer::cast<const BFloat>(talker_attn), ow_base, h_const,
+        talker_hidden);
     loom::kernel::launch<qwen_tts_dec_rmsnorm>(
         work, h_const, loom::command::base(ln2), talker_normed, 1);
-    loom::kernel::launch<qwen_tts_lin_talker_gateup>(
-        n_const, gw_base, uw_base, talker_gate, talker_up);
-    loom::kernel::launch<qwen_tts_dec_swiglu>(
-        work, loom::buffer::cast<const BFloat>(talker_gate),
-        loom::buffer::cast<const BFloat>(talker_up), talker_fc, 1);
-    loom::kernel::launch<qwen_tts_lin_down>(
-        work, loom::buffer::cast<const BFloat>(talker_fc), dw_base, dw_base,
-        h_const, talker_hidden, 1);
+    loom::kernel::launch<qwen_tts_lin_talker_gateup_swiglu>(
+        n_const, gw_base, uw_base, talker_fc);
+    loom::kernel::launch<qwen_tts_lin_down_decode>(
+        loom::buffer::cast<const BFloat>(talker_fc), dw_base, h_const,
+        talker_hidden);
   }
   auto final_norm = loom::command::parameter<loom::type::shape<2048>, const BFloat>(
       parameters, "talker.model.norm.weight");
@@ -729,9 +706,8 @@ void qwen_tts_talker(
       2048);
   loom::kernel::launch<tts_store_past_hidden>(
       work, streams, loom::buffer::cast<const BFloat>(talker_last));
-  loom::kernel::launch<qwen_tts_lin_codec_head>(
-      work, loom::buffer::cast<const BFloat>(talker_last), head_base, head_base,
-      head_base, talker_logits, 1);
+  loom::kernel::launch<qwen_tts_lin_codec_head_decode>(
+      loom::buffer::cast<const BFloat>(talker_last), head_base, talker_logits);
   loom::kernel::launch<tts_sample_talker>(
       work, requests_const, streams,
       loom::buffer::cast<const BFloat>(talker_logits), output, 1);
@@ -1856,3 +1832,42 @@ void qwen_tts_voice_upload_base(
       work, streams, loom::command::base(w37), loom::command::base(b37),
       conditioning);
 }
+
+// --- Load-time F32 codec conv weight packing command programs ------------
+//
+// Invoked once per packed speech-tokenizer conv tensor at load time via
+// weights.loom. Reorders canonical transposed-conv [Cin, Cout, K] and causal
+// conv7 [Cout, Cin, 7] F32 weights into [K, Cout, Cin] F32 with identical byte
+// length and zero global scratch.
+
+#define TTS_DEFINE_PACK_CMD(CMD_NAME, KERNEL_NAME)                         \
+  [[loom::command_program, loom::symbol(#CMD_NAME)]]                          \
+  void CMD_NAME([[loom::launch]] loom::type::buffer<float> output,            \
+                loom::type::buffer<const float> input) {                      \
+    loom::kernel::launch<KERNEL_NAME>(output, input);                         \
+  }
+
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_tc_1024x1024x2,
+                       qwen_tts_pack_tc_kernel_1024x1024x2)
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_tc_1536x768x16,
+                       qwen_tts_pack_tc_kernel_1536x768x16)
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_tc_768x384x10,
+                       qwen_tts_pack_tc_kernel_768x384x10)
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_tc_384x192x8,
+                       qwen_tts_pack_tc_kernel_384x192x8)
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_tc_192x96x6,
+                       qwen_tts_pack_tc_kernel_192x96x6)
+
+// Load-time F32 causal k=7 conv weight packing ([Cout, Cin, 7] -> [7, Cout, Cin]).
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_c7_1536x1024x7,
+                       qwen_tts_pack_c7_kernel_1536x1024x7)
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_c7_768x768x7,
+                       qwen_tts_pack_c7_kernel_768x768x7)
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_c7_384x384x7,
+                       qwen_tts_pack_c7_kernel_384x384x7)
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_c7_192x192x7,
+                       qwen_tts_pack_c7_kernel_192x192x7)
+TTS_DEFINE_PACK_CMD(qwen_tts_pack_c7_96x96x7,
+                       qwen_tts_pack_c7_kernel_96x96x7)
+
+#include "commands_06b.cxx"

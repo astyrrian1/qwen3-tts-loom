@@ -129,7 +129,7 @@ def cancel_request(url, text, voice, instructions=""):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:18080")
-    parser.add_argument("--preset", choices=["custom", "voicedesign", "base"],
+    parser.add_argument("--preset", choices=["custom", "custom-0.6b", "voicedesign", "base"],
                         default="custom")
     parser.add_argument("--ref-wav", default=str(ROOT / "voice" / "base" / "reference.wav"))
     parser.add_argument("--long", action="store_true",
@@ -142,7 +142,7 @@ def main():
     assert ready, info
     print("PASS initial ready state")
 
-    if args.preset == "custom":
+    if args.preset in ("custom", "custom-0.6b"):
         voice, instr = "ryan", "Dry and sarcastic."
     elif args.preset == "voicedesign":
         voice, instr = "design", "A warm, dry, slightly sarcastic friend."
@@ -194,7 +194,7 @@ def main():
         print("PASS short synthesis and model health")
 
     # UTF-8/emoji/multilingual text and punctuation.
-    if args.preset == "custom":
+    if args.preset in ("custom", "custom-0.6b"):
         text = "Café, naïve — 你好! 😅 Really?"
     elif args.preset == "voicedesign":
         text = "Café, naïve — 你好! 😅 Really?"

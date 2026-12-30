@@ -217,7 +217,7 @@ inline constexpr int kStageDecode = 2;
 inline constexpr int kStageVoiceUpload = 3;
 
 // Decode streaming geometry.
-inline constexpr long long kDecodeFirstFrames = 8;
+inline constexpr long long kDecodeFirstFrames = 4;
 inline constexpr long long kDecodeChunkFrames = 16;
 inline constexpr long long kDecodeLeftContext = 72;
 inline constexpr long long kDecodeMaxWindow = 88;
