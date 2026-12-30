@@ -1856,3 +1856,24 @@ void qwen_tts_voice_upload_base(
       work, streams, loom::command::base(w37), loom::command::base(b37),
       conditioning);
 }
+
+// --- Load-time packing of codec weights ----------------------------------
+// Staged by weights.loom, once per tensor.
+
+#define TTS_PACK_COMMAND(sym, packer)                                      \
+  [[loom::command_program, loom::symbol(#sym)]]                            \
+  void sym([[loom::launch]] loom::type::buffer<float> output,              \
+           loom::type::buffer<const float> input) {                        \
+    loom::kernel::launch<packer>(output, input);                           \
+  }
+
+TTS_PACK_COMMAND(qwen_tts_pack_tc_1024x1024x2,
+                 qwen_tts_pack_tc_kernel_1024x1024x2)
+TTS_PACK_COMMAND(qwen_tts_pack_tc_1536x768x16,
+                 qwen_tts_pack_tc_kernel_1536x768x16)
+TTS_PACK_COMMAND(qwen_tts_pack_tc_768x384x10,
+                 qwen_tts_pack_tc_kernel_768x384x10)
+TTS_PACK_COMMAND(qwen_tts_pack_tc_384x192x8,
+                 qwen_tts_pack_tc_kernel_384x192x8)
+TTS_PACK_COMMAND(qwen_tts_pack_tc_192x96x6,
+                 qwen_tts_pack_tc_kernel_192x96x6)

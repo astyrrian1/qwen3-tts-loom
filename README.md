@@ -77,7 +77,8 @@ program/model/                   C++/Loom kernels and command programs
   talker.cxx / linear.cxx        BF16 Qwen3 transformer/attention/RMSNorm/RoPE/SwiGLU/linear
   prefill.cxx                    prompt embedding assembly, predictor glue, codec embedding sum, sampling
   commands.cxx                   5 command stages: prefill, predictor, talker, decode, upload
-  config.cxx / weights.loom      variant config defaults and checkpoint policy
+  config.cxx                     variant config defaults
+  weights.loom                   which weights are repacked when the model loads
   vector_math.loom               fused multiply-add on vectors, which upstream's C++ importer cannot name
 program/service/speech/          ABI 2 prepare/control/voice programs
 voice/custom/*.wav               one-sample stock-voice tags

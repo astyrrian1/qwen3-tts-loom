@@ -1,11 +1,31 @@
 // Small-shape numeric + guard-row checks for production Qwen3-TTS template
 // bodies (BF16 linear epilogues, residual add, RMSNorm).
+// The codec's transposed convolutions run at their real shapes and have to give
+// the bits of the kernels they replaced.
 
 kernel.decl @test_cast_bf16(%count: index) launch(%input: buffer, %output: buffer, %count: index)
 kernel.decl @test_linear_plain(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %aux: buffer, %output: buffer, %tokens: index)
 kernel.decl @test_linear_guard(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %aux: buffer, %output: buffer, %tokens: index)
 kernel.decl @test_linear_residual(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %aux: buffer, %output: buffer, %tokens: index)
 kernel.decl @test_rmsnorm_8(%tokens: index) launch(%input: buffer, %weight: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_set_decode_window() launch(%work: buffer, %frames: i32)
+kernel.decl @qwen_tts_pack_tc_kernel_1024x1024x2() launch(%output: buffer, %input: buffer)
+kernel.decl @qwen_tts_pack_tc_kernel_1536x768x16() launch(%output: buffer, %input: buffer)
+kernel.decl @qwen_tts_pack_tc_kernel_768x384x10() launch(%output: buffer, %input: buffer)
+kernel.decl @qwen_tts_pack_tc_kernel_384x192x8() launch(%output: buffer, %input: buffer)
+kernel.decl @qwen_tts_pack_tc_kernel_192x96x6() launch(%output: buffer, %input: buffer)
+kernel.decl @test_codec_up0() launch(%work: buffer, %input: buffer, %weight: buffer, %bias: buffer, %output: buffer)
+kernel.decl @tts_codec_up0() launch(%work: buffer, %input: buffer, %weight: buffer, %bias: buffer, %output: buffer)
+kernel.decl @test_codec_up1() launch(%work: buffer, %input: buffer, %weight: buffer, %bias: buffer, %output: buffer)
+kernel.decl @tts_codec_up1() launch(%work: buffer, %input: buffer, %weight: buffer, %bias: buffer, %output: buffer)
+kernel.decl @test_codec_b1_tc() launch(%work: buffer, %input: buffer, %weight: buffer, %bias: buffer, %output: buffer)
+kernel.decl @tts_codec_b1_tc() launch(%work: buffer, %input: buffer, %weight: buffer, %bias: buffer, %output: buffer)
+kernel.decl @test_codec_b2_tc() launch(%work: buffer, %input: buffer, %weight: buffer, %bias: buffer, %output: buffer)
+kernel.decl @tts_codec_b2_tc() launch(%work: buffer, %input: buffer, %weight: buffer, %bias: buffer, %output: buffer)
+kernel.decl @test_codec_b3_tc() launch(%work: buffer, %input: buffer, %weight: buffer, %bias: buffer, %output: buffer)
+kernel.decl @tts_codec_b3_tc() launch(%work: buffer, %input: buffer, %weight: buffer, %bias: buffer, %output: buffer)
+kernel.decl @test_codec_b4_tc() launch(%work: buffer, %input: buffer, %weight: buffer, %bias: buffer, %output: buffer)
+kernel.decl @tts_codec_b4_tc() launch(%work: buffer, %input: buffer, %weight: buffer, %bias: buffer, %output: buffer)
 
 check.case public @linear_plain_numeric {
   %x_f = check.file.read.npy path("fixtures/linear_small_input.npy") : tensor<5x9xf32>
@@ -105,5 +125,131 @@ check.case public @rmsnorm_small_guard {
   kernel.launch @test_cast_bf16[%c32](%e_f, %exp, %c32) : [index](tensor<4x8xf32>, tensor<4x8xbf16>, index)
   kernel.launch @test_rmsnorm_8[%tokens](%x, %w, %out, %tokens) : [index](tensor<4x8xbf16>, tensor<8xbf16>, tensor<4x8xbf16>, index)
   check.expect.approximate actual(%out) expected(%exp) atol(0.02) rtol(0.02) nan(different) : tensor<4x8xbf16>, tensor<4x8xbf16>
+  check.return
+}
+
+// 13 input times: part of one tile.
+check.case public @codec_up0 {
+  %frames = check.literal value(13) : i32
+  %seed_x = check.literal value(1) : i32
+  %seed_w = check.literal value(2) : i32
+  %seed_b = check.literal value(3) : i32
+  %work = check.generate.fill value(0) : tensor<16xi32>
+  %x = check.generate.random.uniform seed(%seed_x) range(-1.0 to 1.0) : tensor<13x1024xf32>
+  %w = check.generate.random.uniform seed(%seed_w) range(-1.0 to 1.0) : tensor<1024x1024x2xf32>
+  %b = check.generate.random.uniform seed(%seed_b) range(-1.0 to 1.0) : tensor<1024xf32>
+  %packed = check.generate.fill value(0.0) : tensor<2x1024x1024xf32>
+  %exp = check.generate.fill value(0.0) : tensor<26x1024xf32>
+  %out = check.generate.fill value(1.0) : tensor<26x1024xf32>
+  kernel.launch @test_set_decode_window[](%work, %frames) : [](tensor<16xi32>, i32)
+  kernel.launch @qwen_tts_pack_tc_kernel_1024x1024x2[](%packed, %w) : [](tensor<2x1024x1024xf32>, tensor<1024x1024x2xf32>)
+  kernel.launch @test_codec_up0[](%work, %x, %w, %b, %exp) : [](tensor<16xi32>, tensor<13x1024xf32>, tensor<1024x1024x2xf32>, tensor<1024xf32>, tensor<26x1024xf32>)
+  kernel.launch @tts_codec_up0[](%work, %x, %packed, %b, %out) : [](tensor<16xi32>, tensor<13x1024xf32>, tensor<2x1024x1024xf32>, tensor<1024xf32>, tensor<26x1024xf32>)
+  check.expect.bitwise actual(%out) expected(%exp) : tensor<26x1024xf32>
+  check.return
+}
+
+// 52 input times: most of one tile.
+check.case public @codec_up1 {
+  %frames = check.literal value(26) : i32
+  %seed_x = check.literal value(4) : i32
+  %seed_w = check.literal value(5) : i32
+  %seed_b = check.literal value(6) : i32
+  %work = check.generate.fill value(0) : tensor<16xi32>
+  %x = check.generate.random.uniform seed(%seed_x) range(-1.0 to 1.0) : tensor<52x1024xf32>
+  %w = check.generate.random.uniform seed(%seed_w) range(-1.0 to 1.0) : tensor<1024x1024x2xf32>
+  %b = check.generate.random.uniform seed(%seed_b) range(-1.0 to 1.0) : tensor<1024xf32>
+  %packed = check.generate.fill value(0.0) : tensor<2x1024x1024xf32>
+  %exp = check.generate.fill value(0.0) : tensor<104x1024xf32>
+  %out = check.generate.fill value(1.0) : tensor<104x1024xf32>
+  kernel.launch @test_set_decode_window[](%work, %frames) : [](tensor<16xi32>, i32)
+  kernel.launch @qwen_tts_pack_tc_kernel_1024x1024x2[](%packed, %w) : [](tensor<2x1024x1024xf32>, tensor<1024x1024x2xf32>)
+  kernel.launch @test_codec_up1[](%work, %x, %w, %b, %exp) : [](tensor<16xi32>, tensor<52x1024xf32>, tensor<1024x1024x2xf32>, tensor<1024xf32>, tensor<104x1024xf32>)
+  kernel.launch @tts_codec_up1[](%work, %x, %packed, %b, %out) : [](tensor<16xi32>, tensor<52x1024xf32>, tensor<2x1024x1024xf32>, tensor<1024xf32>, tensor<104x1024xf32>)
+  check.expect.bitwise actual(%out) expected(%exp) : tensor<104x1024xf32>
+  check.return
+}
+
+// 68 input times: one tile and 4 rows of the next.
+check.case public @codec_b1_tc {
+  %frames = check.literal value(17) : i32
+  %seed_x = check.literal value(7) : i32
+  %seed_w = check.literal value(8) : i32
+  %seed_b = check.literal value(9) : i32
+  %work = check.generate.fill value(0) : tensor<16xi32>
+  %x = check.generate.random.uniform seed(%seed_x) range(-1.0 to 1.0) : tensor<68x1536xf32>
+  %w = check.generate.random.uniform seed(%seed_w) range(-1.0 to 1.0) : tensor<1536x768x16xf32>
+  %b = check.generate.random.uniform seed(%seed_b) range(-1.0 to 1.0) : tensor<768xf32>
+  %packed = check.generate.fill value(0.0) : tensor<16x768x1536xf32>
+  %exp = check.generate.fill value(0.0) : tensor<544x768xf32>
+  %out = check.generate.fill value(1.0) : tensor<544x768xf32>
+  kernel.launch @test_set_decode_window[](%work, %frames) : [](tensor<16xi32>, i32)
+  kernel.launch @qwen_tts_pack_tc_kernel_1536x768x16[](%packed, %w) : [](tensor<16x768x1536xf32>, tensor<1536x768x16xf32>)
+  kernel.launch @test_codec_b1_tc[](%work, %x, %w, %b, %exp) : [](tensor<16xi32>, tensor<68x1536xf32>, tensor<1536x768x16xf32>, tensor<768xf32>, tensor<544x768xf32>)
+  kernel.launch @tts_codec_b1_tc[](%work, %x, %packed, %b, %out) : [](tensor<16xi32>, tensor<68x1536xf32>, tensor<16x768x1536xf32>, tensor<768xf32>, tensor<544x768xf32>)
+  check.expect.bitwise actual(%out) expected(%exp) : tensor<544x768xf32>
+  check.return
+}
+
+// 32 input times: half a tile.
+check.case public @codec_b2_tc {
+  %frames = check.literal value(1) : i32
+  %seed_x = check.literal value(10) : i32
+  %seed_w = check.literal value(11) : i32
+  %seed_b = check.literal value(12) : i32
+  %work = check.generate.fill value(0) : tensor<16xi32>
+  %x = check.generate.random.uniform seed(%seed_x) range(-1.0 to 1.0) : tensor<32x768xf32>
+  %w = check.generate.random.uniform seed(%seed_w) range(-1.0 to 1.0) : tensor<768x384x10xf32>
+  %b = check.generate.random.uniform seed(%seed_b) range(-1.0 to 1.0) : tensor<384xf32>
+  %packed = check.generate.fill value(0.0) : tensor<10x384x768xf32>
+  %exp = check.generate.fill value(0.0) : tensor<160x384xf32>
+  %out = check.generate.fill value(1.0) : tensor<160x384xf32>
+  kernel.launch @test_set_decode_window[](%work, %frames) : [](tensor<16xi32>, i32)
+  kernel.launch @qwen_tts_pack_tc_kernel_768x384x10[](%packed, %w) : [](tensor<10x384x768xf32>, tensor<768x384x10xf32>)
+  kernel.launch @test_codec_b2_tc[](%work, %x, %w, %b, %exp) : [](tensor<16xi32>, tensor<32x768xf32>, tensor<768x384x10xf32>, tensor<384xf32>, tensor<160x384xf32>)
+  kernel.launch @tts_codec_b2_tc[](%work, %x, %packed, %b, %out) : [](tensor<16xi32>, tensor<32x768xf32>, tensor<10x384x768xf32>, tensor<384xf32>, tensor<160x384xf32>)
+  check.expect.bitwise actual(%out) expected(%exp) : tensor<160x384xf32>
+  check.return
+}
+
+// 160 input times: two tiles and a half.
+check.case public @codec_b3_tc {
+  %frames = check.literal value(1) : i32
+  %seed_x = check.literal value(13) : i32
+  %seed_w = check.literal value(14) : i32
+  %seed_b = check.literal value(15) : i32
+  %work = check.generate.fill value(0) : tensor<16xi32>
+  %x = check.generate.random.uniform seed(%seed_x) range(-1.0 to 1.0) : tensor<160x384xf32>
+  %w = check.generate.random.uniform seed(%seed_w) range(-1.0 to 1.0) : tensor<384x192x8xf32>
+  %b = check.generate.random.uniform seed(%seed_b) range(-1.0 to 1.0) : tensor<192xf32>
+  %packed = check.generate.fill value(0.0) : tensor<8x192x384xf32>
+  %exp = check.generate.fill value(0.0) : tensor<640x192xf32>
+  %out = check.generate.fill value(1.0) : tensor<640x192xf32>
+  kernel.launch @test_set_decode_window[](%work, %frames) : [](tensor<16xi32>, i32)
+  kernel.launch @qwen_tts_pack_tc_kernel_384x192x8[](%packed, %w) : [](tensor<8x192x384xf32>, tensor<384x192x8xf32>)
+  kernel.launch @test_codec_b3_tc[](%work, %x, %w, %b, %exp) : [](tensor<16xi32>, tensor<160x384xf32>, tensor<384x192x8xf32>, tensor<192xf32>, tensor<640x192xf32>)
+  kernel.launch @tts_codec_b3_tc[](%work, %x, %packed, %b, %out) : [](tensor<16xi32>, tensor<160x384xf32>, tensor<8x192x384xf32>, tensor<192xf32>, tensor<640x192xf32>)
+  check.expect.bitwise actual(%out) expected(%exp) : tensor<640x192xf32>
+  check.return
+}
+
+// 640 input times: ten tiles.
+check.case public @codec_b4_tc {
+  %frames = check.literal value(1) : i32
+  %seed_x = check.literal value(16) : i32
+  %seed_w = check.literal value(17) : i32
+  %seed_b = check.literal value(18) : i32
+  %work = check.generate.fill value(0) : tensor<16xi32>
+  %x = check.generate.random.uniform seed(%seed_x) range(-1.0 to 1.0) : tensor<640x192xf32>
+  %w = check.generate.random.uniform seed(%seed_w) range(-1.0 to 1.0) : tensor<192x96x6xf32>
+  %b = check.generate.random.uniform seed(%seed_b) range(-1.0 to 1.0) : tensor<96xf32>
+  %packed = check.generate.fill value(0.0) : tensor<6x96x192xf32>
+  %exp = check.generate.fill value(0.0) : tensor<1920x96xf32>
+  %out = check.generate.fill value(1.0) : tensor<1920x96xf32>
+  kernel.launch @test_set_decode_window[](%work, %frames) : [](tensor<16xi32>, i32)
+  kernel.launch @qwen_tts_pack_tc_kernel_192x96x6[](%packed, %w) : [](tensor<6x96x192xf32>, tensor<192x96x6xf32>)
+  kernel.launch @test_codec_b4_tc[](%work, %x, %w, %b, %exp) : [](tensor<16xi32>, tensor<640x192xf32>, tensor<192x96x6xf32>, tensor<96xf32>, tensor<1920x96xf32>)
+  kernel.launch @tts_codec_b4_tc[](%work, %x, %packed, %b, %out) : [](tensor<16xi32>, tensor<640x192xf32>, tensor<6x96x192xf32>, tensor<96xf32>, tensor<1920x96xf32>)
+  check.expect.bitwise actual(%out) expected(%exp) : tensor<1920x96xf32>
   check.return
 }
