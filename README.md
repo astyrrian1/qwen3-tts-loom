@@ -8,6 +8,29 @@ package implements the Loom **speech service ABI 2** (`POST /v1/audio/speech`,
 `POST /v1/audio/voices`, streaming PCM blocks) without a PyTorch/ROCm serving
 stack in the middle.
 
+## Status on 2026-12-30
+
+Tested on a Strix Halo machine (GPU gfx1151) with upstream's SDK build of
+`ca2bea57`, hrx-loom 0.3.1.dev0. All other results in this README come from
+another machine, with a Radeon PRO W7900 and the SDK `ad1e21cf40`.
+
+- **Works:** the 1.7B CustomVoice model speaks on the GPU and on the CPU. One
+  sentence, requested twice on each, gave the same audio both times.
+- **Speed:** the GPU took 3.4 s for 2.96 s of audio, so it is slower than real
+  time. The CPU, on four cores, took about 110 s for 2.80 s. This is one
+  sentence in one run, not a benchmark.
+- **Open:** GPU and CPU do not give the same audio, as the two lengths show.
+  The cause is not known.
+- **Not tested here:** VoiceDesign, Base, `loom-fetch`, whether the audio is
+  the same as on the W7900, and how it sounds: nobody has listened to it.
+- **Missing before others can use it:** a released SDK that can build the
+  port. The newest release, hrx-loom 0.3.0, cannot, and 0.3.1.dev0 is a CI
+  build.
+
+The commands below name the second GPU of a machine (`amdgpu://1`). With only
+one GPU, use `--device=amdgpu`. A pool of 7 GiB (`--memory_bytes=7gib`) was
+enough for this sentence; the peak was 4.3 GiB.
+
 ## Model and variants
 
 - **Checkpoints (all Apache-2.0, ungated, archived read-only under /archive):**
@@ -55,13 +78,15 @@ program/model/                   C++/Loom kernels and command programs
   prefill.cxx                    prompt embedding assembly, predictor glue, codec embedding sum, sampling
   commands.cxx                   5 command stages: prefill, predictor, talker, decode, upload
   config.cxx / weights.loom      variant config defaults and checkpoint policy
+  vector_math.loom               fused multiply-add on vectors, which upstream's C++ importer cannot name
 program/service/speech/          ABI 2 prepare/control/voice programs
 voice/custom/*.wav               one-sample stock-voice tags
 voice/design/*.wav               one-sample VoiceDesign tags
 voice/base/reference.wav         clean reference clip for the Base preset (model-generated fixture)
 test/                            smoke, boundary, ASR-loop, bake-off, bench, oracle, unit checks
 docs/porting-notes.md            numerical contract, design notes, dated validation record
-tools/                           checkpoint/tokenizer verification helpers
+docs/reuse.md                    our kernels compared with existing Loom code
+tools/                           checkpoint verification, 12-bit row count, comparison of GPU objects
 ```
 
 ## Requirements
