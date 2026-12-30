@@ -31,6 +31,17 @@ kernel.decl @qwen_tts_lin_pdown_decode() launch(%input: buffer, %weight: buffer,
 kernel.decl @qwen_tts_lin_plm_decode() launch(%input: buffer, %weight: buffer, %output: buffer)
 kernel.decl @qwen_tts_lin_pred_qkv() launch(%input: buffer, %qw: buffer, %kw: buffer, %vw: buffer, %qo: buffer, %ko: buffer, %vo: buffer)
 kernel.decl @qwen_tts_lin_pred_gateup_swiglu() launch(%input: buffer, %gw: buffer, %uw: buffer, %output: buffer)
+kernel.decl @test_pack_c7_32x64x7() launch(%src: buffer, %dst: buffer)
+kernel.decl @test_conv7_ref_d1(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %alpha: buffer, %beta: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_conv7_ref_d9(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %alpha: buffer, %beta: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_conv7_prod_d1(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %alpha: buffer, %beta: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_conv7_prod_d9(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %alpha: buffer, %beta: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_conv1_resadd_ref(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %residual: buffer, %alpha: buffer, %beta: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_conv1_resadd_snake_ref(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %residual: buffer, %alpha: buffer, %beta: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_conv1_resadd_prod(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %residual: buffer, %alpha: buffer, %beta: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_conv1_resadd_snake_prod(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %residual: buffer, %alpha: buffer, %beta: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_readout_ref(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %output: buffer, %tokens: index, %skip: index, %out_n: index)
+kernel.decl @test_readout_prod(%tokens: index) launch(%input: buffer, %weight: buffer, %bias: buffer, %output: buffer, %tokens: index, %skip: index, %out_n: index)
 
 check.case public @linear_plain_numeric {
   %x_f = check.file.read.npy path("fixtures/linear_small_input.npy") : tensor<5x9xf32>
@@ -429,5 +440,127 @@ check.case public @linear_vec_smallm_t2_and_t5 {
   kernel.launch @test_smallm_resid_ref[%t5](%x5, %w, %a5, %y5r_ref, %t5) : [index](tensor<5x256xbf16>, tensor<64x256xbf16>, tensor<5x64xbf16>, tensor<5x64xbf16>, index)
   kernel.launch @test_smallm_resid_prod[%t5](%x5, %w, %a5, %y5r_prod, %t5) : [index](tensor<5x256xbf16>, tensor<64x256xbf16>, tensor<5x64xbf16>, tensor<5x64xbf16>, index)
   check.expect.approximate actual(%y5r_prod) expected(%y5r_ref) atol(0.02) rtol(0.02) nan(different) : tensor<5x64xbf16>, tensor<5x64xbf16>
+  check.return
+}
+
+check.case public @conv7_pack_tiled_d1_and_d9 {
+  %t13 = check.literal value(13) : index
+  %t70 = check.literal value(70) : index
+  %nx13 = check.literal value(832) : index
+  %nx70 = check.literal value(4480) : index
+  %nw = check.literal value(14336) : index
+  %nc = check.literal value(32) : index
+  %s1 = check.literal value(73) : i32
+  %s2 = check.literal value(79) : i32
+  %s3 = check.literal value(83) : i32
+  %s4 = check.literal value(89) : i32
+  %s5 = check.literal value(97) : i32
+  %s6 = check.literal value(101) : i32
+  %w_raw = check.generate.fill value(0.0) : tensor<32x64x7xf32>
+  %w_pack = check.generate.fill value(0.0) : tensor<7x32x64xf32>
+  %b = check.generate.fill value(0.0) : tensor<32xf32>
+  %a = check.generate.fill value(0.0) : tensor<32xf32>
+  %beta = check.generate.fill value(0.0) : tensor<32xf32>
+  kernel.launch @test_fill_pseudo_f32[%nw](%w_raw, %nw, %s1) : [index](tensor<32x64x7xf32>, index, i32)
+  kernel.launch @test_fill_pseudo_f32[%nc](%b, %nc, %s2) : [index](tensor<32xf32>, index, i32)
+  kernel.launch @test_fill_pseudo_f32[%nc](%a, %nc, %s3) : [index](tensor<32xf32>, index, i32)
+  kernel.launch @test_fill_pseudo_f32[%nc](%beta, %nc, %s4) : [index](tensor<32xf32>, index, i32)
+  kernel.launch @test_pack_c7_32x64x7[](%w_raw, %w_pack) : [](tensor<32x64x7xf32>, tensor<7x32x64xf32>)
+
+  // T=13 (sub-tile causal boundary) at d=1 and d=9
+  %x13 = check.generate.fill value(0.0) : tensor<13x64xf32>
+  %y13_d1_ref = check.generate.fill value(0.0) : tensor<13x32xf32>
+  %y13_d1_prod = check.generate.fill value(0.0) : tensor<13x32xf32>
+  %y13_d9_ref = check.generate.fill value(0.0) : tensor<13x32xf32>
+  %y13_d9_prod = check.generate.fill value(0.0) : tensor<13x32xf32>
+  kernel.launch @test_fill_pseudo_f32[%nx13](%x13, %nx13, %s5) : [index](tensor<13x64xf32>, index, i32)
+  kernel.launch @test_conv7_ref_d1[%t13](%x13, %w_raw, %b, %a, %beta, %y13_d1_ref, %t13) : [index](tensor<13x64xf32>, tensor<32x64x7xf32>, tensor<32xf32>, tensor<32xf32>, tensor<32xf32>, tensor<13x32xf32>, index)
+  kernel.launch @test_conv7_prod_d1[%t13](%x13, %w_pack, %b, %a, %beta, %y13_d1_prod, %t13) : [index](tensor<13x64xf32>, tensor<7x32x64xf32>, tensor<32xf32>, tensor<32xf32>, tensor<32xf32>, tensor<13x32xf32>, index)
+  check.expect.approximate actual(%y13_d1_prod) expected(%y13_d1_ref) atol(1.0e-3) rtol(1.0e-3) nan(different) : tensor<13x32xf32>, tensor<13x32xf32>
+  kernel.launch @test_conv7_ref_d9[%t13](%x13, %w_raw, %b, %a, %beta, %y13_d9_ref, %t13) : [index](tensor<13x64xf32>, tensor<32x64x7xf32>, tensor<32xf32>, tensor<32xf32>, tensor<32xf32>, tensor<13x32xf32>, index)
+  kernel.launch @test_conv7_prod_d9[%t13](%x13, %w_pack, %b, %a, %beta, %y13_d9_prod, %t13) : [index](tensor<13x64xf32>, tensor<7x32x64xf32>, tensor<32xf32>, tensor<32xf32>, tensor<32xf32>, tensor<13x32xf32>, index)
+  check.expect.approximate actual(%y13_d9_prod) expected(%y13_d9_ref) atol(1.0e-3) rtol(1.0e-3) nan(different) : tensor<13x32xf32>, tensor<13x32xf32>
+
+  // T=70 (multi-tile with partial tail + d9 span > 54)
+  %x70 = check.generate.fill value(0.0) : tensor<70x64xf32>
+  %y70_d1_ref = check.generate.fill value(0.0) : tensor<70x32xf32>
+  %y70_d1_prod = check.generate.fill value(0.0) : tensor<70x32xf32>
+  %y70_d9_ref = check.generate.fill value(0.0) : tensor<70x32xf32>
+  %y70_d9_prod = check.generate.fill value(0.0) : tensor<70x32xf32>
+  kernel.launch @test_fill_pseudo_f32[%nx70](%x70, %nx70, %s6) : [index](tensor<70x64xf32>, index, i32)
+  kernel.launch @test_conv7_ref_d1[%t70](%x70, %w_raw, %b, %a, %beta, %y70_d1_ref, %t70) : [index](tensor<70x64xf32>, tensor<32x64x7xf32>, tensor<32xf32>, tensor<32xf32>, tensor<32xf32>, tensor<70x32xf32>, index)
+  kernel.launch @test_conv7_prod_d1[%t70](%x70, %w_pack, %b, %a, %beta, %y70_d1_prod, %t70) : [index](tensor<70x64xf32>, tensor<7x32x64xf32>, tensor<32xf32>, tensor<32xf32>, tensor<32xf32>, tensor<70x32xf32>, index)
+  check.expect.approximate actual(%y70_d1_prod) expected(%y70_d1_ref) atol(1.0e-3) rtol(1.0e-3) nan(different) : tensor<70x32xf32>, tensor<70x32xf32>
+  kernel.launch @test_conv7_ref_d9[%t70](%x70, %w_raw, %b, %a, %beta, %y70_d9_ref, %t70) : [index](tensor<70x64xf32>, tensor<32x64x7xf32>, tensor<32xf32>, tensor<32xf32>, tensor<32xf32>, tensor<70x32xf32>, index)
+  kernel.launch @test_conv7_prod_d9[%t70](%x70, %w_pack, %b, %a, %beta, %y70_d9_prod, %t70) : [index](tensor<70x64xf32>, tensor<7x32x64xf32>, tensor<32xf32>, tensor<32xf32>, tensor<32xf32>, tensor<70x32xf32>, index)
+  check.expect.approximate actual(%y70_d9_prod) expected(%y70_d9_ref) atol(1.0e-3) rtol(1.0e-3) nan(different) : tensor<70x32xf32>, tensor<70x32xf32>
+  check.return
+}
+
+check.case public @conv1_resadd_tiled_plain_and_snake {
+  %t70 = check.literal value(70) : index
+  %nx = check.literal value(4480) : index
+  %nw = check.literal value(4096) : index
+  %nc = check.literal value(64) : index
+  %s1 = check.literal value(103) : i32
+  %s2 = check.literal value(107) : i32
+  %s3 = check.literal value(109) : i32
+  %s4 = check.literal value(113) : i32
+  %s5 = check.literal value(127) : i32
+  %s6 = check.literal value(131) : i32
+  %x = check.generate.fill value(0.0) : tensor<70x64xf32>
+  %w = check.generate.fill value(0.0) : tensor<64x64x1xf32>
+  %b = check.generate.fill value(0.0) : tensor<64xf32>
+  %r = check.generate.fill value(0.0) : tensor<70x64xf32>
+  %a = check.generate.fill value(0.0) : tensor<64xf32>
+  %beta = check.generate.fill value(0.0) : tensor<64xf32>
+  %y_ref = check.generate.fill value(0.0) : tensor<70x64xf32>
+  %y_prod = check.generate.fill value(0.0) : tensor<70x64xf32>
+  %ys_ref = check.generate.fill value(0.0) : tensor<70x64xf32>
+  %ys_prod = check.generate.fill value(0.0) : tensor<70x64xf32>
+  kernel.launch @test_fill_pseudo_f32[%nx](%x, %nx, %s1) : [index](tensor<70x64xf32>, index, i32)
+  kernel.launch @test_fill_pseudo_f32[%nw](%w, %nw, %s2) : [index](tensor<64x64x1xf32>, index, i32)
+  kernel.launch @test_fill_pseudo_f32[%nc](%b, %nc, %s3) : [index](tensor<64xf32>, index, i32)
+  kernel.launch @test_fill_pseudo_f32[%nx](%r, %nx, %s4) : [index](tensor<70x64xf32>, index, i32)
+  kernel.launch @test_fill_pseudo_f32[%nc](%a, %nc, %s5) : [index](tensor<64xf32>, index, i32)
+  kernel.launch @test_fill_pseudo_f32[%nc](%beta, %nc, %s6) : [index](tensor<64xf32>, index, i32)
+  kernel.launch @test_conv1_resadd_ref[%t70](%x, %w, %b, %r, %a, %beta, %y_ref, %t70) : [index](tensor<70x64xf32>, tensor<64x64x1xf32>, tensor<64xf32>, tensor<70x64xf32>, tensor<64xf32>, tensor<64xf32>, tensor<70x64xf32>, index)
+  kernel.launch @test_conv1_resadd_prod[%t70](%x, %w, %b, %r, %a, %beta, %y_prod, %t70) : [index](tensor<70x64xf32>, tensor<64x64x1xf32>, tensor<64xf32>, tensor<70x64xf32>, tensor<64xf32>, tensor<64xf32>, tensor<70x64xf32>, index)
+  check.expect.approximate actual(%y_prod) expected(%y_ref) atol(1.0e-4) rtol(1.0e-4) nan(different) : tensor<70x64xf32>, tensor<70x64xf32>
+  kernel.launch @test_conv1_resadd_snake_ref[%t70](%x, %w, %b, %r, %a, %beta, %ys_ref, %t70) : [index](tensor<70x64xf32>, tensor<64x64x1xf32>, tensor<64xf32>, tensor<70x64xf32>, tensor<64xf32>, tensor<64xf32>, tensor<70x64xf32>, index)
+  kernel.launch @test_conv1_resadd_snake_prod[%t70](%x, %w, %b, %r, %a, %beta, %ys_prod, %t70) : [index](tensor<70x64xf32>, tensor<64x64x1xf32>, tensor<64xf32>, tensor<70x64xf32>, tensor<64xf32>, tensor<64xf32>, tensor<70x64xf32>, index)
+  check.expect.approximate actual(%ys_prod) expected(%ys_ref) atol(1.0e-3) rtol(1.0e-3) nan(different) : tensor<70x64xf32>, tensor<70x64xf32>
+  check.return
+}
+
+check.case public @codec_readout_tiled_causal_and_skip {
+  %t70 = check.literal value(70) : index
+  %skip0 = check.literal value(0) : index
+  %skip15 = check.literal value(15) : index
+  %out55 = check.literal value(55) : index
+  %nx = check.literal value(6720) : index
+  %nw = check.literal value(672) : index
+  %nb = check.literal value(1) : index
+  %s1 = check.literal value(137) : i32
+  %s2 = check.literal value(139) : i32
+  %s3 = check.literal value(149) : i32
+  %x = check.generate.fill value(0.0) : tensor<70x96xf32>
+  %w = check.generate.fill value(0.0) : tensor<1x96x7xf32>
+  %b = check.generate.fill value(0.0) : tensor<1xf32>
+  %y0_ref = check.generate.fill value(0.0) : tensor<70xf32>
+  %y0_prod = check.generate.fill value(0.0) : tensor<70xf32>
+  %y1_ref = check.generate.fill value(0.0) : tensor<55xf32>
+  %y1_prod = check.generate.fill value(0.0) : tensor<55xf32>
+  kernel.launch @test_fill_pseudo_f32[%nx](%x, %nx, %s1) : [index](tensor<70x96xf32>, index, i32)
+  kernel.launch @test_fill_pseudo_f32[%nw](%w, %nw, %s2) : [index](tensor<1x96x7xf32>, index, i32)
+  kernel.launch @test_fill_pseudo_f32[%nb](%b, %nb, %s3) : [index](tensor<1xf32>, index, i32)
+  // Full 70 samples from t=0 (exercises causal zero-padding for o < 6 + multi-tile tail)
+  kernel.launch @test_readout_ref[%t70](%x, %w, %b, %y0_ref, %t70, %skip0, %t70) : [index](tensor<70x96xf32>, tensor<1x96x7xf32>, tensor<1xf32>, tensor<70xf32>, index, index, index)
+  kernel.launch @test_readout_prod[%t70](%x, %w, %b, %y0_prod, %t70, %skip0, %t70) : [index](tensor<70x96xf32>, tensor<1x96x7xf32>, tensor<1xf32>, tensor<70xf32>, index, index, index)
+  check.expect.approximate actual(%y0_prod) expected(%y0_ref) atol(1.0e-4) rtol(1.0e-4) nan(different) : tensor<70xf32>, tensor<70xf32>
+  // Streaming slice skipping first 15 samples
+  kernel.launch @test_readout_ref[%t70](%x, %w, %b, %y1_ref, %t70, %skip15, %out55) : [index](tensor<70x96xf32>, tensor<1x96x7xf32>, tensor<1xf32>, tensor<55xf32>, index, index, index)
+  kernel.launch @test_readout_prod[%t70](%x, %w, %b, %y1_prod, %t70, %skip15, %out55) : [index](tensor<70x96xf32>, tensor<1x96x7xf32>, tensor<1xf32>, tensor<55xf32>, index, index, index)
+  check.expect.approximate actual(%y1_prod) expected(%y1_ref) atol(1.0e-4) rtol(1.0e-4) nan(different) : tensor<55xf32>, tensor<55xf32>
   check.return
 }

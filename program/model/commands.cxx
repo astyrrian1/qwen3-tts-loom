@@ -1869,4 +1869,16 @@ TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_tc_384x192x8,
 TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_tc_192x96x6,
                        qwen_tts_pack_tc_kernel_192x96x6)
 
+// Load-time F32 causal k=7 conv weight packing ([Cout, Cin, 7] -> [7, Cout, Cin]).
+TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_c7_1536x1024x7,
+                       qwen_tts_pack_c7_kernel_1536x1024x7)
+TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_c7_768x768x7,
+                       qwen_tts_pack_c7_kernel_768x768x7)
+TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_c7_384x384x7,
+                       qwen_tts_pack_c7_kernel_384x384x7)
+TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_c7_192x192x7,
+                       qwen_tts_pack_c7_kernel_192x192x7)
+TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_c7_96x96x7,
+                       qwen_tts_pack_c7_kernel_96x96x7)
+
 #include "commands_06b.cxx"
