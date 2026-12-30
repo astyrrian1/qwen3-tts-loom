@@ -8,7 +8,7 @@ timing shows the gain.
 |---|---|---|
 | Library | `ROCm/hrx-loom-library` | `279afe36` |
 | Pocket TTS | Library, `model/kyutai/pocket-tts/program/` | `279afe36` |
-| Kokoro | [kokoro-tts-loom](https://github.com/astyrrian1/kokoro-tts-loom), C++ like ours | `7185680` |
+| Kokoro | [kokoro-tts-loom](https://github.com/astyrrian1/kokoro-tts-loom), C++ like ours | `0a0f1e4` |
 
 *Unpublished port*: code that is not public. The method is described here, the source is not named. *Header only*: only
 the description at the top of the file was read. *By name*: only the name was seen.
