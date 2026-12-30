@@ -1857,4 +1857,28 @@ void qwen_tts_voice_upload_base(
       conditioning);
 }
 
+// --- Load-time F32 transposed-conv weight packing command programs -------
+//
+// Invoked once per transposed-conv weight tensor at load time via weights.loom.
+// Reorders canonical [Cin, Cout, K] F32 into [K, Cout, Cin] F32 with identical
+// byte length and zero global scratch.
+
+#define TTS_DEFINE_PACK_TC_CMD(CMD_NAME, KERNEL_NAME)                         \
+  [[loom::command_program, loom::symbol(#CMD_NAME)]]                          \
+  void CMD_NAME([[loom::launch]] loom::type::buffer<float> output,            \
+                loom::type::buffer<const float> input) {                      \
+    loom::kernel::launch<KERNEL_NAME>(output, input);                         \
+  }
+
+TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_tc_1024x1024x2,
+                       qwen_tts_pack_tc_kernel_1024x1024x2)
+TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_tc_1536x768x16,
+                       qwen_tts_pack_tc_kernel_1536x768x16)
+TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_tc_768x384x10,
+                       qwen_tts_pack_tc_kernel_768x384x10)
+TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_tc_384x192x8,
+                       qwen_tts_pack_tc_kernel_384x192x8)
+TTS_DEFINE_PACK_TC_CMD(qwen_tts_pack_tc_192x96x6,
+                       qwen_tts_pack_tc_kernel_192x96x6)
+
 #include "commands_06b.cxx"

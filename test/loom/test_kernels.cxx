@@ -2,10 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // Test-only small-shape instantiations of the production linear/RMSNorm/
-// BF16 template bodies. The production files are included directly so the
-// checks exercise the exact kernels used by Qwen3-TTS.
+// BF16, transposed-conv, and register-resident sampler template bodies.
+// The production files are included directly so the checks exercise the exact
+// kernels used by Qwen3-TTS.
 
 #include "../../program/model/talker.cxx"
+#include "../../program/model/prefill.cxx"
+#include "../../program/model/codec.cxx"
 
 static loom::kernel::configuration test_cast_config(Index count) {
   QWEN_TTS_LAUNCH_1024();
@@ -88,4 +91,301 @@ void test_rmsnorm_8(loom::type::buffer<const BFloat> input,
                     loom::type::buffer<const BFloat> weight,
                     loom::type::buffer<BFloat> output, Index tokens) {
   dec_rmsnorm_body<8>(input, weight, output, tokens);
+}
+
+// --- Transposed conv pack + tiled GEMM vs naive unpacked scalar reference ---
+
+static loom::kernel::configuration test_config_tc_init(Index count) {
+  (void)count;
+  QWEN_TTS_LAUNCH_1024();
+}
+
+[[loom::kernel(test_config_tc_init), loom::symbol("test_fill_pseudo_f32")]]
+void test_fill_pseudo_f32(loom::type::buffer<float> out, Index count,
+                          int salt) {
+  loom::assume(loom::predicate::range(count, 1, 1048576));
+  auto ov = loom::buffer::view<loom::type::dynamic>(
+      out, loom::type::indices{count});
+  for (Index i = grid_index(); i < count; i = i + grid_stride()) {
+    loom::assume(loom::predicate::lt(i, count));
+    int ii = loom::index::cast<int>(i);
+    int h = (ii * 1103515245 + salt * 12345) & 0x7FFF;
+    float v = (static_cast<float>(h) * (1.0f / 16384.0f)) - 1.0f;
+    loom::view::store(v, ov, i);
+  }
+}
+
+[[loom::kernel(config_pack_transconv), loom::symbol("test_pack_tc_64x32x6")]]
+void test_pack_tc_64x32x6(loom::type::buffer<const float> src,
+                          loom::type::buffer<float> dst) {
+  pack_transconv_f32_body<64, 32, 6>(src, dst);
+}
+
+static loom::kernel::configuration test_config_tc_naive(Index in_tokens) {
+  (void)in_tokens;
+  QWEN_TTS_LAUNCH_1024();
+}
+
+// Exact original naive causal transposed-conv formula on canonical [Cin,Cout,K].
+[[loom::kernel(test_config_tc_naive),
+  loom::symbol("test_transconv_ref_64x32x6_s3")]]
+void test_transconv_ref_64x32x6_s3(loom::type::buffer<const float> input,
+                                   loom::type::buffer<const float> weight,
+                                   loom::type::buffer<const float> bias,
+                                   loom::type::buffer<float> output,
+                                   Index in_tokens) {
+  constexpr long long kCinV = 64;
+  constexpr long long kCoutV = 32;
+  constexpr long long kKV = 6;
+  constexpr long long kSV = 3;
+  loom::assume(loom::predicate::range(in_tokens, 1, 256));
+  Index out_tokens = in_tokens * Index{kSV};
+  auto iv = loom::buffer::view<loom::type::dynamic, 64>(
+      input, loom::type::indices{in_tokens});
+  auto ov = loom::buffer::view<loom::type::dynamic, 32>(
+      output, loom::type::indices{out_tokens});
+  auto wv = loom::buffer::view<64, 32, 6>(weight, {});
+  auto bv = loom::buffer::view<32>(bias, {});
+  Index total = out_tokens * Index{kCoutV};
+  for (Index idx = grid_index(); idx < total; idx = idx + grid_stride()) {
+    loom::assume(loom::predicate::lt(idx, total));
+    Index co = idx % Index{kCoutV};
+    Index o = idx / Index{kCoutV};
+    loom::assume(loom::predicate::range(co, 0, kCoutV - 1));
+    loom::assume(loom::predicate::lt(o, out_tokens));
+    float acc = loom::view::load(bv, co);
+    for (Index kk = Index{0}; kk < Index{kKV}; kk = kk + Index{1}) {
+      if (o >= kk) {
+        Index diff = o - kk;
+        if ((diff % Index{kSV}) == Index{0}) {
+          Index src = diff / Index{kSV};
+          if (src < in_tokens) {
+            loom::assume(loom::predicate::lt(src, in_tokens));
+            for (Index ci = Index{0}; ci < Index{kCinV}; ci = ci + Index{1}) {
+              loom::assume(loom::predicate::range(ci, 0, kCinV - 1));
+              acc = acc + loom::view::load(iv, src, ci) *
+                          loom::view::load(wv, ci, co, kk);
+            }
+          }
+        }
+      }
+    }
+    loom::view::store(acc, ov, o, co);
+  }
+}
+
+static loom::kernel::configuration test_config_tc_prod(Index in_tokens) {
+  (void)in_tokens;
+  unsigned wg = loom::target::subgroup::size();
+  unsigned width = (wg == 32u) ? 128u : wg;
+  return {{1024u, 1u, 1u}, {width, 1u, 1u}};
+}
+
+LOOM_DEVICE LOOM_TEMPLATE_DECL("tts.test_tc_64x32x6_s3")
+void test_tc_64x32x6_s3_impl(Index in_tokens,
+                             loom::type::buffer<const float> input,
+                             loom::type::buffer<const float> weight,
+                             loom::type::buffer<const float> bias,
+                             loom::type::buffer<float> output);
+
+LOOM_DEVICE LOOM_TEMPLATE_DEF(test_tc_64x32x6_s3_impl)
+[[loom::priority(1)]]
+void test_tc_64x32x6_s3_fallback(Index in_tokens,
+                                 loom::type::buffer<const float> input,
+                                 loom::type::buffer<const float> weight,
+                                 loom::type::buffer<const float> bias,
+                                 loom::type::buffer<float> output) {
+  f32_transconv_fallback_body<64, 32, 6, 3>(in_tokens, input, weight, bias,
+                                            output);
+}
+
+LOOM_DEVICE LOOM_TEMPLATE_DEF(test_tc_64x32x6_s3_impl)
+[[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]
+void test_tc_64x32x6_s3_tiled(Index in_tokens,
+                              loom::type::buffer<const float> input,
+                              loom::type::buffer<const float> weight,
+                              loom::type::buffer<const float> bias,
+                              loom::type::buffer<float> output)
+    [[loom::where(loom::target::subgroup::size() == 32u)]] {
+  f32_transconv_tiled_body<64, 32, 6, 3>(in_tokens, input, weight, bias,
+                                         output);
+}
+
+[[loom::kernel(test_config_tc_prod),
+  loom::symbol("test_transconv_prod_64x32x6_s3")]]
+void test_transconv_prod_64x32x6_s3(loom::type::buffer<const float> input,
+                                    loom::type::buffer<const float> weight,
+                                    loom::type::buffer<const float> bias,
+                                    loom::type::buffer<float> output,
+                                    Index in_tokens) {
+  loom::template_apply<test_tc_64x32x6_s3_impl>(in_tokens, input, weight, bias,
+                                                output);
+}
+
+// --- Register-resident 256-thread sampler vs scalar fallback reference ------
+
+static loom::kernel::configuration test_config_single() {
+  return {{1u, 1u, 1u}, {1u, 1u, 1u}};
+}
+
+// Populates logits with exact ties across lanes and waves, plus suppressed
+// tokens (>=2048), EOS (2150), and history entries (including duplicates and
+// both positive/negative logits) to stress tie-breaking & repetition penalty.
+[[loom::kernel(test_config_single), loom::symbol("test_init_sampler_inputs")]]
+void test_init_sampler_inputs(loom::type::buffer<BFloat> logits,
+                              loom::type::buffer<int> history,
+                              int vocab_n, int mode) {
+  loom::assume(loom::predicate::range(vocab_n, 2048, 3072));
+  auto lv = loom::buffer::view<loom::type::dynamic>(
+      logits, loom::type::indices{loom::index::cast(vocab_n)});
+  auto hv = loom::buffer::view<kMaxFrames>(history, {});
+  for (int i = 0; i < vocab_n; ++i) {
+    Index ii = loom::index::cast(i);
+    int h = ((i * 73 + mode * 97) % 101) - 50;
+    float v = static_cast<float>(h) * 0.0625f;
+    loom::view::store(static_cast<BFloat>(v), lv, ii);
+  }
+  // Deliberate ties across same lane (17 & 273 = 17+256) and across waves
+  // (100 in wave 3, 529 in wave 0, 1041 in wave 0, 1550 in wave 0).
+  loom::view::store(static_cast<BFloat>(6.0f), lv, Index{17});
+  loom::view::store(static_cast<BFloat>(6.0f), lv, Index{273});
+  loom::view::store(static_cast<BFloat>(6.0f), lv, Index{100});
+  loom::view::store(static_cast<BFloat>(5.5f), lv, Index{529});
+  loom::view::store(static_cast<BFloat>(5.5f), lv, Index{1041});
+  loom::view::store(static_cast<BFloat>(5.5f), lv, Index{1550});
+  loom::view::store(static_cast<BFloat>(-1.5f), lv, Index{42});
+  if (vocab_n > 2200) {
+    // Huge suppressed token (must be masked to -3e38f in Talker mode).
+    loom::view::store(static_cast<BFloat>(50.0f), lv, Index{2050});
+    // Unsuppressed EOS token (2150) tied with 5.5f.
+    loom::view::store(static_cast<BFloat>(5.5f), lv, Index{kCodecEosId});
+  }
+  // History containing 17 (penalizes 6.0 -> 6.0/1.05 = 5.714 so 100 wins
+  // greedy!), 42 (negative logit penalized -1.5 * 1.05), duplicate 17, and
+  // out-of-range sentinel (-1) to verify bounds-checking.
+  loom::view::store(17, hv, Index{0});
+  loom::view::store(42, hv, Index{1});
+  loom::view::store(17, hv, Index{2});
+  loom::view::store(529, hv, Index{3});
+  loom::view::store(-1, hv, Index{4});
+  loom::view::store(273, hv, Index{5});
+  loom::view::store(1041, hv, Index{6});
+}
+
+LOOM_DEVICE LOOM_TEMPLATE_DECL("tts.test_sample_talker_core")
+void test_sample_talker_core_impl(loom::type::buffer<int> history,
+                                  loom::type::buffer<int> codes,
+                                  loom::type::buffer<const BFloat> logits,
+                                  loom::type::buffer<int> output,
+                                  int frame_i, int greedy, int seed_lo,
+                                  int seed_hi, int current, int arg);
+
+LOOM_DEVICE LOOM_TEMPLATE_DEF(test_sample_talker_core_impl)
+[[loom::priority(1)]]
+void test_sample_talker_core_fb(loom::type::buffer<int> history,
+                                loom::type::buffer<int> codes,
+                                loom::type::buffer<const BFloat> logits,
+                                loom::type::buffer<int> output,
+                                int frame_i, int greedy, int seed_lo,
+                                int seed_hi, int current, int arg) {
+  sampling_fallback_core<kTalkerVocab, true>(history, Offset{0}, codes, Offset{0}, logits, output,
+                                             frame_i, greedy, seed_lo, seed_hi,
+                                             current, arg);
+}
+
+LOOM_DEVICE LOOM_TEMPLATE_DEF(test_sample_talker_core_impl)
+[[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]
+void test_sample_talker_core_w32(loom::type::buffer<int> history,
+                                 loom::type::buffer<int> codes,
+                                 loom::type::buffer<const BFloat> logits,
+                                 loom::type::buffer<int> output,
+                                 int frame_i, int greedy, int seed_lo,
+                                 int seed_hi, int current, int arg)
+    [[loom::where(loom::target::subgroup::size() == 32u)]] {
+  sampling_wave_core<kTalkerVocab, true>(history, Offset{0}, codes, Offset{0}, logits, output,
+                                         frame_i, greedy, seed_lo, seed_hi,
+                                         current, arg);
+}
+
+[[loom::kernel(config_tts_sample), loom::symbol("test_sample_talker_prod")]]
+void test_sample_talker_prod(loom::type::buffer<int> history,
+                             loom::type::buffer<int> codes,
+                             loom::type::buffer<const BFloat> logits,
+                             loom::type::buffer<int> output,
+                             int frame_i, int greedy, int seed_lo, int seed_hi,
+                             int current, int arg) {
+  loom::template_apply<test_sample_talker_core_impl>(
+      history, codes, logits, output, frame_i, greedy, seed_lo, seed_hi,
+      current, arg);
+}
+
+[[loom::kernel(test_config_single), loom::symbol("test_sample_talker_ref")]]
+void test_sample_talker_ref(loom::type::buffer<int> history,
+                            loom::type::buffer<int> codes,
+                            loom::type::buffer<const BFloat> logits,
+                            loom::type::buffer<int> output,
+                            int frame_i, int greedy, int seed_lo, int seed_hi,
+                            int current, int arg) {
+  sampling_fallback_core<kTalkerVocab, true>(history, Offset{0}, codes, Offset{0}, logits, output,
+                                             frame_i, greedy, seed_lo, seed_hi,
+                                             current, arg);
+}
+
+LOOM_DEVICE LOOM_TEMPLATE_DECL("tts.test_sample_pred_core")
+void test_sample_pred_core_impl(loom::type::buffer<int> history,
+                                loom::type::buffer<int> codes,
+                                loom::type::buffer<const BFloat> logits,
+                                loom::type::buffer<int> output,
+                                int frame_i, int greedy, int seed_lo,
+                                int seed_hi, int current, int arg);
+
+LOOM_DEVICE LOOM_TEMPLATE_DEF(test_sample_pred_core_impl)
+[[loom::priority(1)]]
+void test_sample_pred_core_fb(loom::type::buffer<int> history,
+                              loom::type::buffer<int> codes,
+                              loom::type::buffer<const BFloat> logits,
+                              loom::type::buffer<int> output,
+                              int frame_i, int greedy, int seed_lo,
+                              int seed_hi, int current, int arg) {
+  sampling_fallback_core<kCodecVocab, false>(history, Offset{0}, codes, Offset{0}, logits, output,
+                                             frame_i, greedy, seed_lo, seed_hi,
+                                             current, arg);
+}
+
+LOOM_DEVICE LOOM_TEMPLATE_DEF(test_sample_pred_core_impl)
+[[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]
+void test_sample_pred_core_w32(loom::type::buffer<int> history,
+                               loom::type::buffer<int> codes,
+                               loom::type::buffer<const BFloat> logits,
+                               loom::type::buffer<int> output,
+                               int frame_i, int greedy, int seed_lo,
+                               int seed_hi, int current, int arg)
+    [[loom::where(loom::target::subgroup::size() == 32u)]] {
+  sampling_wave_core<kCodecVocab, false>(history, Offset{0}, codes, Offset{0}, logits, output,
+                                         frame_i, greedy, seed_lo, seed_hi,
+                                         current, arg);
+}
+
+[[loom::kernel(config_tts_sample), loom::symbol("test_sample_pred_prod")]]
+void test_sample_pred_prod(loom::type::buffer<int> history,
+                           loom::type::buffer<int> codes,
+                           loom::type::buffer<const BFloat> logits,
+                           loom::type::buffer<int> output,
+                           int frame_i, int greedy, int seed_lo, int seed_hi,
+                           int current, int arg) {
+  loom::template_apply<test_sample_pred_core_impl>(
+      history, codes, logits, output, frame_i, greedy, seed_lo, seed_hi,
+      current, arg);
+}
+
+[[loom::kernel(test_config_single), loom::symbol("test_sample_pred_ref")]]
+void test_sample_pred_ref(loom::type::buffer<int> history,
+                          loom::type::buffer<int> codes,
+                          loom::type::buffer<const BFloat> logits,
+                          loom::type::buffer<int> output,
+                          int frame_i, int greedy, int seed_lo, int seed_hi,
+                          int current, int arg) {
+  sampling_fallback_core<kCodecVocab, false>(history, Offset{0}, codes, Offset{0}, logits, output,
+                                             frame_i, greedy, seed_lo, seed_hi,
+                                             current, arg);
 }

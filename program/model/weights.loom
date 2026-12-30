@@ -1,6 +1,110 @@
-// Canonical checkpoint tensors load directly; no preparation transform.
+// Load-time F32 weight packing policy for Qwen3-TTS-12Hz speech tokenizer.
+// Transposes the six causal transposed-convolution weights from canonical
+// [Cin, Cout, K] F32 into [K, Cout, Cin] F32 with identical byte length so the
+// phase-decomposed tiled GEMM kernel performs coalesced Float4 loads along Cin.
+// All other checkpoint tensors pass through untouched (returning 0).
+
+func.decl import("weights") @parameter(%source: i32, %key: buffer, %key_offset: i64, %key_length: i64) -> (buffer, i64)
+
+func.decl import("weights") @input(%source: i32, %key: buffer, %key_offset: i64, %key_length: i64, %offset: i64, %length: i64, %alignment: i64) -> (i64)
+
+func.decl import("prepare") @stage(%root: buffer, %tag: i64) -> (i32)
+
+func.decl import("input") @require(%condition: i32, %diagnostic: buffer)
+
+func.def @equals(%key: buffer, %target: buffer) -> (i1) {
+  %key_len = buffer.length %key
+  %tgt_len = buffer.length %target
+  %same_len = index.cmp eq, %key_len, %tgt_len : offset
+  %matched = scf.if %same_len -> (i1) {
+    %origin = index.constant 0 : offset
+    %cmp = buffer.compare %key[%origin], %target[%origin], %tgt_len
+    %c0 = scalar.constant 0 : i32
+    %eq = scalar.cmpi eq, %cmp, %c0 : i32
+    scf.yield %eq : i1
+  } else {
+    %false = scalar.constant false : i1
+    scf.yield %false : i1
+  }
+  func.return %matched : i1
+}
+
+func.def @stage_pack(%key: buffer, %root: buffer, %expected_bytes: i64) -> (i64) {
+  %source = scalar.constant 0 : i32
+  %c0 = scalar.constant 0 : i64
+  %align = scalar.constant 64 : i64
+  %key_extent = buffer.length %key
+  %key_len = index.cast %key_extent : offset to i64
+  %meta, %actual_bytes = func.call @parameter(%source, %key, %c0, %key_len) : (i32, buffer, i64, i64) -> (buffer, i64)
+  %ok = scalar.cmpi eq, %actual_bytes, %expected_bytes : i64
+  %cond = scalar.extui %ok : i1 to i32
+  %diag = buffer.constant utf8("Qwen3-TTS transconv weight byte length does not match expected packed shape") : buffer
+  func.call @require(%cond, %diag) : (i32, buffer)
+  %in_off = func.call @input(%source, %key, %c0, %key_len, %c0, %expected_bytes, %align) : (i32, buffer, i64, i64, i64, i64, i64) -> (i64)
+  %st = func.call @stage(%root, %c0) : (buffer, i64) -> (i32)
+  func.return %expected_bytes : i64
+}
 
 func.def public @prepare_weight(%key: buffer) -> (i64) {
-  %bytes = scalar.constant 0 : i64
-  func.return %bytes : i64
+  %c0 = scalar.constant 0 : i64
+
+  // upsample.0.0 & upsample.1.0: [1024, 1024, 2] F32 = 8388608 bytes
+  %k_up0 = buffer.constant utf8("decoder.upsample.0.0.conv.weight") : buffer
+  %k_up1 = buffer.constant utf8("decoder.upsample.1.0.conv.weight") : buffer
+  %m_up0 = func.call @equals(%key, %k_up0) : (buffer, buffer) -> (i1)
+  %m_up1 = func.call @equals(%key, %k_up1) : (buffer, buffer) -> (i1)
+  %m_up = scalar.ori %m_up0, %m_up1 : i1
+  %r0 = scf.if %m_up -> (i64) {
+    %root = buffer.constant utf8("qwen_tts_pack_tc_1024x1024x2") : buffer
+    %bytes = scalar.constant 8388608 : i64
+    %out = func.call @stage_pack(%key, %root, %bytes) : (buffer, buffer, i64) -> (i64)
+    scf.yield %out : i64
+  } else {
+    // decoder.1.block.1: [1536, 768, 16] F32 = 75497472 bytes
+    %k_b1 = buffer.constant utf8("decoder.decoder.1.block.1.conv.weight") : buffer
+    %m_b1 = func.call @equals(%key, %k_b1) : (buffer, buffer) -> (i1)
+    %r1 = scf.if %m_b1 -> (i64) {
+      %root = buffer.constant utf8("qwen_tts_pack_tc_1536x768x16") : buffer
+      %bytes = scalar.constant 75497472 : i64
+      %out = func.call @stage_pack(%key, %root, %bytes) : (buffer, buffer, i64) -> (i64)
+      scf.yield %out : i64
+    } else {
+      // decoder.2.block.1: [768, 384, 10] F32 = 11796480 bytes
+      %k_b2 = buffer.constant utf8("decoder.decoder.2.block.1.conv.weight") : buffer
+      %m_b2 = func.call @equals(%key, %k_b2) : (buffer, buffer) -> (i1)
+      %r2 = scf.if %m_b2 -> (i64) {
+        %root = buffer.constant utf8("qwen_tts_pack_tc_768x384x10") : buffer
+        %bytes = scalar.constant 11796480 : i64
+        %out = func.call @stage_pack(%key, %root, %bytes) : (buffer, buffer, i64) -> (i64)
+        scf.yield %out : i64
+      } else {
+        // decoder.3.block.1: [384, 192, 8] F32 = 2359296 bytes
+        %k_b3 = buffer.constant utf8("decoder.decoder.3.block.1.conv.weight") : buffer
+        %m_b3 = func.call @equals(%key, %k_b3) : (buffer, buffer) -> (i1)
+        %r3 = scf.if %m_b3 -> (i64) {
+          %root = buffer.constant utf8("qwen_tts_pack_tc_384x192x8") : buffer
+          %bytes = scalar.constant 2359296 : i64
+          %out = func.call @stage_pack(%key, %root, %bytes) : (buffer, buffer, i64) -> (i64)
+          scf.yield %out : i64
+        } else {
+          // decoder.4.block.1: [192, 96, 6] F32 = 442368 bytes
+          %k_b4 = buffer.constant utf8("decoder.decoder.4.block.1.conv.weight") : buffer
+          %m_b4 = func.call @equals(%key, %k_b4) : (buffer, buffer) -> (i1)
+          %r4 = scf.if %m_b4 -> (i64) {
+            %root = buffer.constant utf8("qwen_tts_pack_tc_192x96x6") : buffer
+            %bytes = scalar.constant 442368 : i64
+            %out = func.call @stage_pack(%key, %root, %bytes) : (buffer, buffer, i64) -> (i64)
+            scf.yield %out : i64
+          } else {
+            scf.yield %c0 : i64
+          }
+          scf.yield %r4 : i64
+        }
+        scf.yield %r3 : i64
+      }
+      scf.yield %r2 : i64
+    }
+    scf.yield %r1 : i64
+  }
+  func.return %r0 : i64
 }
