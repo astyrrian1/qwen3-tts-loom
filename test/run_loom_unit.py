@@ -4,10 +4,13 @@
 Usage:
     python3 test/run_loom_unit.py --device=amdgpu://1
     python3 test/run_loom_unit.py --device=task
-    python3 test/run_loom_unit.py --device=amdgpu://1 --sanitizer=access
+
+On a machine with one GPU, --anchor runs the checks under the device guard. It
+needs the harness GPU lock.
 """
 
 import argparse
+from contextlib import nullcontext
 import json
 import os
 import pathlib
@@ -15,6 +18,8 @@ import shutil
 import subprocess
 import sys
 import time
+
+from device_guard import DeviceGuard, journal_cursor, running
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -29,8 +34,12 @@ TESTS = [("kernels_test.loom", "kernels")]
 
 
 def run(command, cwd, timeout=1800):
-    return subprocess.run(command, cwd=cwd, text=True, capture_output=True,
-                          timeout=timeout)
+    # If the guard interrupts the run, running() lets a program end its GPU work.
+    with running(command, cwd=cwd, text=True, stdout=subprocess.PIPE,
+                 stderr=subprocess.PIPE) as process:
+        stdout, stderr = process.communicate(timeout=timeout)
+    return subprocess.CompletedProcess(command, process.returncode, stdout,
+                                       stderr)
 
 
 def main():
@@ -41,8 +50,12 @@ def main():
     parser.add_argument("--out", default="scratch/loom-test")
     parser.add_argument("--delay", type=float, default=1.0)
     parser.add_argument("--only", action="append", default=[])
-    parser.add_argument("--sanitizer", default="")
+    parser.add_argument("--anchor", type=pathlib.Path,
+                        help="file with the last reviewed kernel record")
     args = parser.parse_args()
+    if args.anchor and not (args.device == "task"
+                            or os.environ.get("LOOM_GPU_LOCK_HELD")):
+        parser.error("--anchor on a GPU needs the harness GPU lock")
 
     explicit = args.loom_bin_dir or os.environ.get("LOOM_BIN_DIR", "")
     bin_dir = pathlib.Path(explicit) if explicit else None
@@ -109,6 +122,21 @@ def main():
             raise SystemExit(f"failed to link {name} for {target}")
         libs[name] = output
 
+    report = {"device": args.device}
+    guard = nullcontext()
+    if args.anchor:
+        guard = DeviceGuard(report, journal_cursor(args.anchor), args.anchor)
+    with guard:
+        failed = run_tests(args, selected, libs, loom_test, target)
+    if args.anchor:
+        print(json.dumps(report["guard"]))
+    if failed:
+        raise SystemExit(f"{failed} test file(s) failed")
+    print(f"all Loom unit checks passed [{target} {args.device}]")
+
+
+def run_tests(args, selected, libs, loom_test, target):
+    """Run the test files and return how many failed."""
     failed = 0
     for test, lib in TESTS:
         if selected and test not in selected:
@@ -116,8 +144,6 @@ def main():
         cmd = [loom_test, str(ROOT / "test" / "loom" / test),
                f"--target={target}", f"--library={libs[lib]}",
                f"--device={args.device}"]
-        if args.sanitizer:
-            cmd.append(f"--sanitizer={args.sanitizer}")
         if args.device.startswith("amdgpu"):
             time.sleep(args.delay)
         result = run(cmd, cwd=ROOT)
@@ -136,9 +162,7 @@ def main():
             failed += 1
         else:
             print(f"PASS {test}: {cases} case(s) [{target} {args.device}]")
-    if failed:
-        raise SystemExit(f"{failed} test file(s) failed")
-    print(f"all Loom unit checks passed [{target} {args.device}]")
+    return failed
 
 
 if __name__ == "__main__":

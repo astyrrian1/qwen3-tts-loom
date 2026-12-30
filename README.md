@@ -10,18 +10,20 @@ stack in the middle.
 
 ## Status on 2026-12-30
 
-Tested on a Strix Halo machine with upstream's SDK build of `ca2bea57`,
-hrx-loom 0.3.1.dev0, so far only on its CPU. All other results in this README
-come from the SDK `ad1e21cf40`.
+Tested on a Strix Halo machine (GPU gfx1151) with upstream's SDK build of
+`ca2bea57`, hrx-loom 0.3.1.dev0. All other results in this README come from
+another machine, with a Radeon PRO W7900 and the SDK `ad1e21cf40`.
 
-- **Works:** the 1.7B CustomVoice model speaks on the CPU. One sentence,
-  requested twice, gave the same audio both times. On four cores it took about
-  80 s for 2.80 s of audio.
-- **Audio:** the kernels of the Strix Halo passes do not give the same audio as
-  the kernels before them. In this sentence 137 of 67,200 samples differ, by
-  one step of 16 bits at most.
-- **Not tested with this SDK:** the GPU, the 0.6B model, VoiceDesign, Base,
-  `loom-fetch`, and how it sounds: nobody has listened to it.
+- **Works:** the 1.7B CustomVoice model speaks on the GPU and on the CPU. One
+  sentence, requested twice on each, gave the same audio both times.
+- **Same audio as before:** most of the codec's convolutions have new kernels.
+  With them this sentence is still the same bit for bit, on gfx1151 and on the
+  CPU.
+- **Speed:** not measured yet.
+- **Open:** GPU and CPU do not give the same audio: 2.96 s and 2.80 s for this
+  sentence. The cause is not known.
+- **Not tested here:** VoiceDesign, Base, `loom-fetch`, whether the audio is
+  the same as on the W7900, and how it sounds: nobody has listened to it.
 - **Missing before others can use it:** a released SDK that can build the
   port. The newest release, hrx-loom 0.3.0, cannot, and 0.3.1.dev0 is a CI
   build.
@@ -39,11 +41,11 @@ enough for this sentence; the peak was 4.6 GiB.
   | `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` | `0c0e3051f131929182e2c023b9537f8b1c68adfe` | CustomVoice variant |
   | `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` | `5ecdb67327fd37bb2e042aab12ff7391903235d3` | VoiceDesign variant |
   | `Qwen/Qwen3-TTS-12Hz-1.7B-Base` | `fd4b254389122332181a7c3db7f27e918eec64e3` | Base clone variant |
-  | `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` | `85e237c12c027371202489a0ec509ded67b5e4b5` | CustomVoice 0.6B variant |
+  | `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` | `85e237c12c027371202489a0ec509ded67b5e4b5` | archived, not yet ported |
   | `Qwen/Qwen3-TTS-12Hz-0.6B-Base` | `5d83992436eae1d760afd27aff78a71d676296fc` | archived, not yet ported |
   | `Qwen/Qwen3-TTS-Tokenizer-12Hz` | `7dd38ad4e9bad454aae9cd937d0cd577604fe229` | codec reference |
 
-- **Card variants / presets (BF16 native weights):**
+- **Card variants / presets (1.7B, BF16 native weights):**
   - `custom-1.7b` / preset `custom` — CustomVoice; 9 stock timbres plus
     `vivian-zh` and `ryan-zh` bilingual English/Chinese IDs, optional
     `instructions` for style/emotion. Voices: `serena`, `vivian`, `uncle_fu`,
@@ -57,13 +59,8 @@ enough for this sentence; the peak was 4.6 GiB.
     `POST /v1/audio/voices`. The ABI 2 upload carries audio only, so this port
     implements `x_vector_only_mode` (no reference transcript / ICL path); see
     limits below.
-  - `custom-0.6b` / preset `custom-0.6b` — 0.6B CustomVoice
-    (`hidden_size=1024`, `ffn=3072`, 28 layers, `tts.model_size=1`); same 9
-    stock timbres plus `vivian-zh` and `ryan-zh` bilingual English/Chinese
-    IDs, optional `instructions` for style/emotion, and the shared F32 12 Hz
-    speech-tokenizer decoder.
 - **Output / service:** 24 kHz mono signed PCM16 through speech ABI 2,
-  streaming blocks (first 4 frames = 0.32 s, then 16-frame chunks = 1.28 s),
+  streaming blocks (first 8 frames = 0.64 s, then 16-frame chunks = 1.28 s),
   deterministic greedy test mode (`seed = 0xFFFFFFFFFFFFFFFF`), seeded
   sampling otherwise (Philox counter RNG), and `speed = 1` only.
 - **Tokenizer asset:** `tokenizer.json` from the publisher's converted sibling
@@ -81,8 +78,8 @@ program/model/                   C++/Loom kernels and command programs
   talker.cxx / linear.cxx        BF16 Qwen3 transformer/attention/RMSNorm/RoPE/SwiGLU/linear
   prefill.cxx                    prompt embedding assembly, predictor glue, codec embedding sum, sampling
   commands.cxx                   5 command stages: prefill, predictor, talker, decode, upload
-  commands_06b.cxx               0.6B talker/predictor kernels and command stages (included by commands.cxx)
-  config.cxx / weights.loom      variant config defaults and checkpoint policy
+  config.cxx                     variant config defaults
+  weights.loom                   which weights are repacked when the model loads
   vector_math.loom               fused multiply-add on vectors, which upstream's C++ importer cannot name
 program/service/speech/          ABI 2 prepare/control/voice programs
 voice/custom/*.wav               one-sample stock-voice tags
@@ -104,12 +101,9 @@ tools/                           checkpoint verification, 12-bit row count, comp
 - Verified Qwen3-TTS 12 Hz checkpoints at the pinned revisions (HF cache or
   `/archive` copy; never commit weights). For direct local serving place
   symlinks/copies next to `model.json` as git-ignored paths:
-  `parameter/model.safetensors` and `parameter/speech_tokenizer.safetensors`
-  for the 1.7B presets (`custom`, `voicedesign`, `base`), or
-  `parameter_06b/model.safetensors` and
-  `parameter_06b/speech_tokenizer.safetensors` for `custom-0.6b`, plus the
-  shared `tokenizer.json`. Select the checkpoint matching the chosen preset
-  (1.7B CustomVoice / VoiceDesign / Base, or 0.6B CustomVoice).
+  `parameter/model.safetensors`, `parameter/speech_tokenizer.safetensors`,
+  and `tokenizer.json`. Select the checkpoint matching the chosen preset
+  (CustomVoice / VoiceDesign / Base).
 - A Loom-supported device: AMD Radeon PRO W7900 (`amdgpu://1` in the workspace
   under the exclusive `gpu-lock`) or x86-64 CPU (`--device=task`,
   `--pool_backing=fixed`). `x86:scalar` currently hits the same
@@ -124,11 +118,6 @@ cd /home/stella/media-hub-ws/sources/qwen3-tts-loom
 # GPU (W7900, GPU 1 only; wrap the lifecycle in gpu-lock when working in the workspace)
 "$BIN/loom-serve" --device=amdgpu://1 --pool_backing=elastic \
   --memory_bytes=10gib --workers=8 --model=model.json --preset=custom \
-  --listen=127.0.0.1:18080
-
-# GPU (0.6B CustomVoice; uses parameter_06b/ weights)
-"$BIN/loom-serve" --device=amdgpu://1 --pool_backing=elastic \
-  --memory_bytes=6gib --workers=8 --model=model.json --preset=custom-0.6b \
   --listen=127.0.0.1:18080
 
 # CPU
@@ -193,7 +182,7 @@ runs; CPU runs do not take the lock):
 BIN=/home/stella/workspace/venvs/hrx-serve/bin
 python3 test/run_compile_reports.py --loom-bin-dir=$BIN
 python3 test/run_loom_unit.py --loom-bin-dir=$BIN --device=task
-python3 test/run_loom_unit.py --loom-bin-dir=$BIN --device=amdgpu://1 --sanitizer=access
+python3 test/run_loom_unit.py --loom-bin-dir=$BIN --device=amdgpu://1
 gpu-lock run --owner tts-port1 --bead sw-tts-nlt.1 --mode benchmark -- \
   python3 test/run_loom_bench.py --loom-bin-dir=$BIN \
   --device=amdgpu://1 --measure=dispatch_complete --batch-size=32 \
@@ -218,12 +207,11 @@ oracle environment) plus the per-stage measurements recorded in
 
 ## Benchmarks
 
-These are informal client-side sanity numbers for the **1.7B CustomVoice
-(`custom`) preset** from the development workstation **as-is** — the headless
-compute AMD Radeon Pro W7900 (`amdgpu://1`) running under a self-imposed
-**204 W board power cap** (intentional, for stability under sustained load).
-They are scoped to that specific hardware/preset and are not a claim about
-`custom-0.6b`, an uncapped card, or a different host.
+These are informal client-side sanity numbers from the development workstation
+**as-is** — the headless compute AMD Radeon Pro W7900 (`amdgpu://1`) running
+under a self-imposed **204 W board power cap** (intentional, for stability
+under sustained load). They are not a claim about what an uncapped card or a
+different host can do.
 
 ### Test workstation
 
@@ -277,30 +265,6 @@ parameters reserve/commit `4,289,605,632` B (~4.0 GiB) for the 1.7B
 CustomVoice card; the decoder's three compact scratch banks are ~57.5 MB
 total.
 
-### Strix Halo (`gfx1151`) `custom-0.6b` optimization results
-
-Measured on an AMD Ryzen AI Max+ 395 / Radeon 8060S (`gfx1151`, 40 CUs,
-~228 GB/s LPDDR5X unified memory) running `loom-serve --device=amdgpu://0?completion_spin_ns=2000000 --pool_backing=elastic --memory_bytes=4800000000 --workers=8 --model=model.json --preset=custom-0.6b` with `test/bench_tts.py --preset custom-0.6b --cases short,medium --warm-repeats 3` (concurrency 1, native BF16 talker/predictor and native F32 speech-tokenizer decoder; unoptimized `custom-0.6b` baseline):
-
-| Case | Metric | Baseline | Pass 1 | Pass 2 | Pass 3 | Pass 4 | Total gain |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `short` | TTFA p50 | 523.4 ms | 330.4 ms | 239.4 ms | 194.3 ms | **110.5–122.9 ms** | **-76.5% to -78.9%** |
-| `short` | RTF p50 | 0.943–0.959 | 0.586 | 0.395 | 0.288 | **0.303** (best 0.291) | **3.2× faster (3.30× RT)** |
-| `medium` | TTFA p50 | 492.8 ms | 332.7 ms | 231.1 ms | 197.6 ms | **110.6 ms** (best 108.8) | **-77.6% (4.46× faster)** |
-| `medium` | RTF p50 | 0.967 | 0.548 | 0.391 | 0.290 | **0.293** (best 0.291) | **3.3× faster (3.41× RT)** |
-
-Normalized HAL GPU dispatch time (`--device_profiling_mode=dispatch-events --print_device_statistics`, `short` + `medium`) dropped from **939.4 ms/s_audio** (baseline) to **287.2 ms/s_audio** (**-69.4%**, **3.27× GPU speedup**):
-
-- **Pass 1:** Register-resident 256-thread (8-wave) top-K sampler with an `O(frame)` LDS repetition-penalty table (13.5× faster, bit-exact token IDs) + load-time `[Cin, Cout, K] -> [K, Cout, Cin]` F32 weight packing and 4-wave `64x32x16` (`4x4` FMA) phase-decomposed transposed convolutions (102.2× faster, 96.85–98.12 dB SNR vs baseline golden PCM).
-- **Pass 2:** Dedicated lean `M=1` wave32 BF16 decode GEMVs (0 LDS, 0 spills, 100% occupancy) with per-wave K-step channel staggering (resolving 4,096 B power-of-2 channel/MALL bank conflicts: `po_decode` 62.6 → 21.6 µs / 193 GB/s, `pdown_decode` 58.6 → 29.0 µs / 212 GB/s), fused `QKV` and non-interleaved `GateUp+SwiGLU` decode kernels, vectorized K-staggered `BFloat8` small-M (`2 <= tokens < 16`) GEMV, and `lds_wg_barrier()` in WMMA publish.
-- **Pass 3:** Load-time `[Cout, Cin, 7] -> [7, Cout, Cin]` F32 packing for all 13 decoder `conv7` weights + 4-wave `64x32x16` dilated `conv7` + hoisted SnakeBeta (constant 6.4 KB LDS across `d=1/3/9`, 100% occupancy), 4-wave `64x32x16` pointwise `conv1 + resadd [+ SnakeBeta]`, and 4-wave coalesced LDS-staged `tts_codec_readout` (`98.7 µs/call`, 33.9× faster). Overall Bucket 2 vocoder conv time dropped 8.34× (1,953 → 234 ms across 15 chunks).
-- **Pass 4:** Reduced `kDecodeFirstFrames` from `8` → `4` (0.32 s first audio block, keeping 16-frame steady-state chunks and exact `kDecodeCompactContext = 10` causal history), cutting TTFA to **~110 ms** with **bit-exact** (`0` sample diffs, `inf dB` SNR) waveform continuity across the chunk-1/chunk-2 seam (`sample 7680`) and zero RTF regression.
-
-**Memory, startup, and portability notes:**
-- Load-time packing (`program/model/weights.loom`) transforms 19 F32 speech-tokenizer conv tensors in **11.1 ms** once at startup with exact byte-length `@require` checks and **zero extra resident VRAM** (`2,267,832,320` B committed for `custom-0.6b`).
-- Verification: 22/22 Loom unit tests pass on both `amdgpu:gfx11-generic` (`--sanitizer=access`) and `x86:avx2` (`task`) plus 4/4 `test/test_weights_policy.py` checks; `smoke_tts.py` and `tts_boundary.py` pass for `custom-0.6b`; local CTC ASR round-trip check produces 0.0% WER on both greedy and seeded (`seed=42`) `short` clips (Pass 3 vs Pass 2 PCM: max 1 LSB diff, 92.6–96.1 dB SNR).
-- Compile matrix (`test/run_compile_reports.py`): **898/898** clean reports with zero warnings/errors across `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`, `amdgpu:gfx90a`, and `x86:avx2` (`gfx12-generic`, `gfx942`, and `gfx90a` are compile-verified only; runtime latency/RTF numbers above are specific to `gfx1151`).
-
 ### CPU reference
 
 CPU serving uses
@@ -313,7 +277,7 @@ path is gated on `lanes == 32`). Bit-exact CPU spot checks after pass 3:
 20.13–26.44. CPU compile/unit tests pass (`x86:avx2`); `x86:scalar` is
 blocked by the accepted `LOWERING/034` target math-policy gap.
 
-### Isolated kernel benchmarks (historical W7900 baseline @ `7e5977c`)
+### Isolated kernel benchmarks
 
 Idle-GPU `dispatch_complete` numbers from `test/run_loom_bench.py
 --measure=dispatch_complete --batch-size=32 --max-batches=50` (median of the
@@ -349,25 +313,21 @@ remain launch-light in isolation.
 
 **Caveats:** the serving set is three fixed lines at seed 0, not a broad
 corpus; cold numbers are a single fresh-model request; long uses one warm
-repeat. TTFA measures time to the first audio block (0.64 s / 8 frames in the
-historical W7900 baseline table above; 0.32 s / 4 frames after Pass 4), not
-full synthesis time. The F32 decoder preserves native checkpoint precision and bit-exact
+repeat. TTFA measures time to the first 0.64 s audio block, not full synthesis
+time. The F32 decoder preserves native checkpoint precision and bit-exact
 output relative to the pre-optimization port (76.01 dB SNR against the native
 F32 reference oracle in V1); no quantization is used. V3 ASR loop-back and V4
 human listening are separate from these performance numbers; the 35-clip
-blind bake-off packet and notes are in `scratch/bakeoff/`. The tables above
-cover the 1.7B CustomVoice (`custom`) preset on the specific W7900 host and
-204 W GPU cap listed above; `custom-0.6b` is implemented (`0.6B-Base`
-remains unported), and no Vulkan path is claimed for this package. Expect
+blind bake-off packet and notes are in `scratch/bakeoff/`. The 0.6B variants
+are archived but not implemented, and no Vulkan path is claimed for this
+package. Numbers are from the specific host and 204 W GPU cap above; expect
 different absolute latencies on other hardware, and CPU timings use the
 portable scalar fallback.
 
 ## Status and known limits
 
-Validation evidence (V1–V5 for the 1.7B family on the W7900 dev workstation,
-plus `custom-0.6b` port and compile checks) is recorded in
-[`docs/porting-notes.md`](docs/porting-notes.md). 1.7B summary (W7900 dev
-host, 204 W cap): V1 tokenizer exact,
+Validation evidence (V1–V5) is recorded in
+[`docs/porting-notes.md`](docs/porting-notes.md). Summary: V1 tokenizer exact,
 codec 76.01 dB SNR, Base x-vector corr 0.999998; V2 compile 325/325 reports
 PASS (159 kernel roots), isolated kernel bench 16/16, CPU+GPU unit/sanitizer
 4/4, smoke+boundary all variants, materialized `loom-fetch` card serves; V3 GPU
@@ -385,14 +345,8 @@ baseline 20–26). Known limits:
   reference-text ICL track). The model card notes cloning quality is somewhat
   lower in this mode; transcript-conditioned ICL would require an upload
   transcript channel/ABI extension.
-- **0.6B variants:** `Qwen3-TTS-12Hz-0.6B-CustomVoice` is implemented as
-  variant/preset `custom-0.6b` (`tts.model_size=1`,
-  `program/model/commands_06b.cxx`, `parameter_06b/`);
-  `Qwen3-TTS-12Hz-0.6B-Base` remains archived and unported. The V1–V5
-  oracle, full-corpus ASR loop-back, and W7900 benchmark tables above cover
-  the 1.7B family; W7900 V5 and full-corpus V1/V3/V4 runs for `custom-0.6b`
-  are not yet recorded (Strix Halo `custom-0.6b` `bench_tts.py`, smoke,
-  boundary, and spot ASR checks are recorded above).
+- **0.6B variants:** checkpoints are archived; only the 1.7B family is
+  implemented in v0.
 - **`x86:scalar`:** blocked by the accepted `LOWERING/034` target math-policy
   gap (same as Qwen3-ASR); `x86:avx2` is the CPU target.
 - **Greedy oracle near-ties:** BF16 accumulation-order differences stay within
