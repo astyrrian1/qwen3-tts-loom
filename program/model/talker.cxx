@@ -816,6 +816,497 @@ void qwen_tts_dec_decode_attn_stage2(
       weights, output, pos_arg);
 }
 
+// --- Fused single-token Q/KV RMSNorm + RoPE + KV-store + GQA Attention ---
+
+LOOM_DEVICE LOOM_TEMPLATE_DECL("qwen_tts.qkv_rope_attn_decode")
+void qwen_tts_qkv_rope_attn_decode_impl(
+    loom::type::buffer<unsigned char> work,
+    loom::type::buffer<const BFloat> q_in,
+    loom::type::buffer<const BFloat> k_in,
+    loom::type::buffer<const BFloat> v_in,
+    loom::type::buffer<const BFloat> q_norm_weight,
+    loom::type::buffer<const BFloat> k_norm_weight,
+    loom::type::buffer<unsigned char> streams, Offset layer_offset,
+    loom::type::buffer<BFloat> output, int pos_arg);
+
+LOOM_DEVICE LOOM_TEMPLATE_DEF(qwen_tts_qkv_rope_attn_decode_impl)
+[[loom::priority(20)]]
+void qwen_tts_qkv_rope_attn_decode_wave32(
+    loom::type::buffer<unsigned char> work,
+    loom::type::buffer<const BFloat> q_in,
+    loom::type::buffer<const BFloat> k_in,
+    loom::type::buffer<const BFloat> v_in,
+    loom::type::buffer<const BFloat> q_norm_weight,
+    loom::type::buffer<const BFloat> k_norm_weight,
+    loom::type::buffer<unsigned char> streams, Offset layer_offset,
+    loom::type::buffer<BFloat> output, int pos_arg)
+    [[loom::where(loom::target::subgroup::size() == 32u)]] {
+  // 8 workgroups (1 per KV head), 8 waves/WG (256 threads = 2 Q heads x 4 K-splits).
+  Index kv_head = static_cast<Index>(loom::kernel::workgroup::id.x);
+  loom::assume(loom::predicate::range(kv_head, 0, kDecoderKvHeads - 1));
+  Index wid = static_cast<Index>(loom::kernel::subgroup::id());
+  Index sub_lane = static_cast<Index>(loom::kernel::subgroup::lane_id());
+  loom::assume(loom::predicate::range(wid, 0, 7));
+  loom::assume(loom::predicate::range(sub_lane, 0, 31));
+
+  int base_pos_i32 = loom::index::cast<int>(resolve_position(pos_arg, work));
+  Index base_pos = loom::index::cast(base_pos_i32);
+  loom::assume(loom::predicate::range(base_pos, 0, kContextCapacity - 1));
+  Offset row_offset = loom::index::scale(work_row(work), Offset{kStreamBytes});
+  Offset kv_offset = row_offset + layer_offset;
+
+  auto qv = loom::buffer::view<1, kDecoderDim>(q_in, {});
+  auto kv_in_k = loom::buffer::view<1, kDecoderKvHeads * kDecoderHeadDim>(k_in, {});
+  auto kv_in_v = loom::buffer::view<1, kDecoderKvHeads * kDecoderHeadDim>(v_in, {});
+  auto qnw = loom::buffer::view<kDecoderHeadDim>(q_norm_weight, {});
+  auto knw = loom::buffer::view<kDecoderHeadDim>(k_norm_weight, {});
+  auto kv_rw = loom::buffer::view<2, kDecoderKvHeads, kContextCapacity,
+                                  kDecoderHeadDim>(
+      loom::buffer::cast<BFloat>(streams), kv_offset, {});
+  auto kv_ro = loom::buffer::view<2, kDecoderKvHeads, kContextCapacity,
+                                  kDecoderHeadDim>(
+      loom::buffer::cast<const BFloat>(streams), kv_offset, {});
+  auto ov = loom::buffer::view<1, kDecoderDim>(output, {});
+
+  auto* q_lds_mem = loom::buffer::alloca<BFloat, loom::memory_space::workgroup, 16>(
+      Index{2 * kDecoderHeadDim});
+  auto q_lds = loom::buffer::view<2, kDecoderHeadDim>(q_lds_mem, {});
+  auto* k_cur_mem = loom::buffer::alloca<BFloat, loom::memory_space::workgroup, 16>(
+      Index{kDecoderHeadDim});
+  auto k_cur = loom::buffer::view<kDecoderHeadDim>(k_cur_mem, {});
+  auto* v_cur_mem = loom::buffer::alloca<BFloat, loom::memory_space::workgroup, 16>(
+      Index{kDecoderHeadDim});
+  auto v_cur = loom::buffer::view<kDecoderHeadDim>(v_cur_mem, {});
+  auto* s_out_mem = loom::buffer::alloca<float, loom::memory_space::workgroup, 16>(
+      Index{2 * 4 * kDecoderHeadDim});
+  auto s_out = loom::buffer::view<2, 4, kDecoderHeadDim>(s_out_mem, {});
+  auto* s_max_mem = loom::buffer::alloca<float, loom::memory_space::workgroup, 16>(
+      Index{2 * 4});
+  auto s_max = loom::buffer::view<2, 4>(s_max_mem, {});
+  auto* s_sum_mem = loom::buffer::alloca<float, loom::memory_space::workgroup, 16>(
+      Index{2 * 4});
+  auto s_sum = loom::buffer::view<2, 4>(s_sum_mem, {});
+
+  float pos_f = static_cast<float>(base_pos_i32);
+  Index i0 = sub_lane;
+  Index i1 = sub_lane + Index{32};
+  Index i2 = sub_lane + Index{64};
+  Index i3 = sub_lane + Index{96};
+  loom::assume(loom::predicate::range(i0, 0, 31));
+  loom::assume(loom::predicate::range(i1, 32, 63));
+  loom::assume(loom::predicate::range(i2, 64, 95));
+  loom::assume(loom::predicate::range(i3, 96, 127));
+
+  // Phase 1: Wave 0 does K+V, Wave 1 does Q0, Wave 2 does Q1 in parallel.
+  if (wid == Index{0}) {
+    Index kbase = kv_head * Index{kDecoderHeadDim};
+    float x0 = static_cast<float>(loom::view::load(kv_in_k, Index{0}, kbase + i0));
+    float x1 = static_cast<float>(loom::view::load(kv_in_k, Index{0}, kbase + i1));
+    float x2 = static_cast<float>(loom::view::load(kv_in_k, Index{0}, kbase + i2));
+    float x3 = static_cast<float>(loom::view::load(kv_in_k, Index{0}, kbase + i3));
+    float sq_sum = loom::kernel::subgroup::reduce::addf(
+        x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3);
+    float inv = loom::scalar::rsqrtf(
+        sq_sum / static_cast<float>(kDecoderHeadDim) + 1.0e-6f);
+    float w0 = static_cast<float>(loom::view::load(knw, i0));
+    float w1 = static_cast<float>(loom::view::load(knw, i1));
+    float w2 = static_cast<float>(loom::view::load(knw, i2));
+    float w3 = static_cast<float>(loom::view::load(knw, i3));
+    float v0 = bf16_round(bf16_round(x0 * inv) * w0);
+    float v1 = bf16_round(bf16_round(x1 * inv) * w1);
+    float v2 = bf16_round(bf16_round(x2 * inv) * w2);
+    float v3 = bf16_round(bf16_round(x3 * inv) * w3);
+
+    float freq0 = loom::scalar::expf(
+        -0.21586735246819178f * static_cast<float>(loom::index::cast<int>(i0)));
+    float ang0 = pos_f * freq0;
+    float c0 = bf16_round(loom::scalar::cosf(ang0));
+    float s0 = bf16_round(loom::scalar::sinf(ang0));
+    BFloat ko0 = static_cast<BFloat>(
+        bf16_round(bf16_round(v0 * c0) + bf16_round(-v2 * s0)));
+    BFloat ko2 = static_cast<BFloat>(
+        bf16_round(bf16_round(v2 * c0) + bf16_round(v0 * s0)));
+
+    float freq1 = loom::scalar::expf(
+        -0.21586735246819178f * static_cast<float>(loom::index::cast<int>(i1)));
+    float ang1 = pos_f * freq1;
+    float c1 = bf16_round(loom::scalar::cosf(ang1));
+    float s1 = bf16_round(loom::scalar::sinf(ang1));
+    BFloat ko1 = static_cast<BFloat>(
+        bf16_round(bf16_round(v1 * c1) + bf16_round(-v3 * s1)));
+    BFloat ko3 = static_cast<BFloat>(
+        bf16_round(bf16_round(v3 * c1) + bf16_round(v1 * s1)));
+
+    loom::view::store(ko0, kv_rw, Index{0}, kv_head, base_pos, i0);
+    loom::view::store(ko1, kv_rw, Index{0}, kv_head, base_pos, i1);
+    loom::view::store(ko2, kv_rw, Index{0}, kv_head, base_pos, i2);
+    loom::view::store(ko3, kv_rw, Index{0}, kv_head, base_pos, i3);
+    loom::view::store(ko0, k_cur, i0);
+    loom::view::store(ko1, k_cur, i1);
+    loom::view::store(ko2, k_cur, i2);
+    loom::view::store(ko3, k_cur, i3);
+
+    Index d0 = sub_lane * Index{4};
+    loom::assume(loom::predicate::range(d0, 0, kDecoderHeadDim - 4));
+    BFloat4 vv = loom::vector::load<BFloat4>(
+        kv_in_v, loom::type::indices{Index{0}, kbase + d0});
+    loom::vector::store(vv, kv_rw,
+                        loom::type::indices{Index{1}, kv_head, base_pos, d0});
+    loom::vector::store(vv, v_cur, loom::type::indices{d0});
+  } else if (wid == Index{1} || wid == Index{2}) {
+    Index q_loc = wid - Index{1};
+    loom::assume(loom::predicate::range(q_loc, 0, 1));
+    Index qhead = kv_head * Index{2} + q_loc;
+    Index qbase = qhead * Index{kDecoderHeadDim};
+    float x0 = static_cast<float>(loom::view::load(qv, Index{0}, qbase + i0));
+    float x1 = static_cast<float>(loom::view::load(qv, Index{0}, qbase + i1));
+    float x2 = static_cast<float>(loom::view::load(qv, Index{0}, qbase + i2));
+    float x3 = static_cast<float>(loom::view::load(qv, Index{0}, qbase + i3));
+    float sq_sum = loom::kernel::subgroup::reduce::addf(
+        x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3);
+    float inv = loom::scalar::rsqrtf(
+        sq_sum / static_cast<float>(kDecoderHeadDim) + 1.0e-6f);
+    float w0 = static_cast<float>(loom::view::load(qnw, i0));
+    float w1 = static_cast<float>(loom::view::load(qnw, i1));
+    float w2 = static_cast<float>(loom::view::load(qnw, i2));
+    float w3 = static_cast<float>(loom::view::load(qnw, i3));
+    float v0 = bf16_round(bf16_round(x0 * inv) * w0);
+    float v1 = bf16_round(bf16_round(x1 * inv) * w1);
+    float v2 = bf16_round(bf16_round(x2 * inv) * w2);
+    float v3 = bf16_round(bf16_round(x3 * inv) * w3);
+
+    float freq0 = loom::scalar::expf(
+        -0.21586735246819178f * static_cast<float>(loom::index::cast<int>(i0)));
+    float ang0 = pos_f * freq0;
+    float c0 = bf16_round(loom::scalar::cosf(ang0));
+    float s0 = bf16_round(loom::scalar::sinf(ang0));
+    BFloat qo0 = static_cast<BFloat>(
+        bf16_round(bf16_round(v0 * c0) + bf16_round(-v2 * s0)));
+    BFloat qo2 = static_cast<BFloat>(
+        bf16_round(bf16_round(v2 * c0) + bf16_round(v0 * s0)));
+
+    float freq1 = loom::scalar::expf(
+        -0.21586735246819178f * static_cast<float>(loom::index::cast<int>(i1)));
+    float ang1 = pos_f * freq1;
+    float c1 = bf16_round(loom::scalar::cosf(ang1));
+    float s1 = bf16_round(loom::scalar::sinf(ang1));
+    BFloat qo1 = static_cast<BFloat>(
+        bf16_round(bf16_round(v1 * c1) + bf16_round(-v3 * s1)));
+    BFloat qo3 = static_cast<BFloat>(
+        bf16_round(bf16_round(v3 * c1) + bf16_round(v1 * s1)));
+
+    loom::view::store(qo0, q_lds, q_loc, i0);
+    loom::view::store(qo1, q_lds, q_loc, i1);
+    loom::view::store(qo2, q_lds, q_loc, i2);
+    loom::view::store(qo3, q_lds, q_loc, i3);
+  }
+  lds_wg_barrier();
+
+  // Phase 2: All 8 waves compute online-softmax GQA attention (2 Q heads x 4 splits).
+  Index q_local = wid / Index{4};
+  Index split = wid % Index{4};
+  loom::assume(loom::predicate::range(q_local, 0, 1));
+  loom::assume(loom::predicate::range(split, 0, 3));
+  Index d0 = sub_lane * Index{4};
+  loom::assume(loom::predicate::range(d0, 0, kDecoderHeadDim - 4));
+
+  Float4 qf = loom::convert<Float4>(
+      loom::vector::load<BFloat4>(q_lds, loom::type::indices{q_local, d0}));
+  float m = -1.0e30f;
+  float l = 0.0f;
+  Float4 acc = {0.0f, 0.0f, 0.0f, 0.0f};
+
+  for (Index j = split; j < base_pos; j = j + Index{4}) {
+    loom::assume(loom::predicate::range(j, 0, kContextCapacity - 1));
+    BFloat4 kraw = loom::vector::load<BFloat4>(
+        kv_ro, loom::type::indices{Index{0}, kv_head, j, d0});
+    BFloat4 vraw = loom::vector::load<BFloat4>(
+        kv_ro, loom::type::indices{Index{1}, kv_head, j, d0});
+    Float4 kf = loom::convert<Float4>(kraw);
+    Float4 vf = loom::convert<Float4>(vraw);
+    float dot = loom::kernel::subgroup::reduce::addf(
+        loom::vector::reduce::addf(qf * kf, 0.0f));
+    float score = bf16_round(bf16_round(dot) * 0.08838834764831845f);
+    float m_new = score > m ? score : m;
+    float alpha = (l > 0.0f) ? loom::scalar::expf(m - m_new) : 0.0f;
+    float p = loom::scalar::expf(score - m_new);
+    l = l * alpha + p;
+    Float4 av = alpha;
+    Float4 pv = p;
+    acc = loom::vector::fmaf(vf, pv, acc * av);
+    m = m_new;
+  }
+
+  // Handle j == base_pos from LDS (no global fence needed).
+  if ((base_pos % Index{4}) == split) {
+    BFloat4 kraw = loom::vector::load<BFloat4>(k_cur, loom::type::indices{d0});
+    BFloat4 vraw = loom::vector::load<BFloat4>(v_cur, loom::type::indices{d0});
+    Float4 kf = loom::convert<Float4>(kraw);
+    Float4 vf = loom::convert<Float4>(vraw);
+    float dot = loom::kernel::subgroup::reduce::addf(
+        loom::vector::reduce::addf(qf * kf, 0.0f));
+    float score = bf16_round(bf16_round(dot) * 0.08838834764831845f);
+    float m_new = score > m ? score : m;
+    float alpha = (l > 0.0f) ? loom::scalar::expf(m - m_new) : 0.0f;
+    float p = loom::scalar::expf(score - m_new);
+    l = l * alpha + p;
+    Float4 av = alpha;
+    Float4 pv = p;
+    acc = loom::vector::fmaf(vf, pv, acc * av);
+    m = m_new;
+  }
+
+  loom::vector::store(acc, s_out, loom::type::indices{q_local, split, d0});
+  if (sub_lane == Index{0}) {
+    loom::view::store(m, s_max, q_local, split);
+    loom::view::store(l, s_sum, q_local, split);
+  }
+  lds_wg_barrier();
+
+  // Phase 3: Wave 0 (q_local=0) and Wave 4 (q_local=1) merge 4 splits.
+  if (split == Index{0}) {
+    float m0 = loom::view::load(s_max, q_local, Index{0});
+    float m1 = loom::view::load(s_max, q_local, Index{1});
+    float m2 = loom::view::load(s_max, q_local, Index{2});
+    float m3 = loom::view::load(s_max, q_local, Index{3});
+    float l0 = loom::view::load(s_sum, q_local, Index{0});
+    float l1 = loom::view::load(s_sum, q_local, Index{1});
+    float l2 = loom::view::load(s_sum, q_local, Index{2});
+    float l3 = loom::view::load(s_sum, q_local, Index{3});
+    float gmax01 = m0 > m1 ? m0 : m1;
+    float gmax23 = m2 > m3 ? m2 : m3;
+    float gmax = gmax01 > gmax23 ? gmax01 : gmax23;
+    float w0 = (l0 > 0.0f) ? loom::scalar::expf(m0 - gmax) : 0.0f;
+    float w1 = (l1 > 0.0f) ? loom::scalar::expf(m1 - gmax) : 0.0f;
+    float w2 = (l2 > 0.0f) ? loom::scalar::expf(m2 - gmax) : 0.0f;
+    float w3 = (l3 > 0.0f) ? loom::scalar::expf(m3 - gmax) : 0.0f;
+    float denom = w0 * l0 + w1 * l1 + w2 * l2 + w3 * l3;
+    float inv_denom = 1.0f / denom;
+    Float4 o0 = loom::vector::load<Float4>(
+        s_out, loom::type::indices{q_local, Index{0}, d0});
+    Float4 o1 = loom::vector::load<Float4>(
+        s_out, loom::type::indices{q_local, Index{1}, d0});
+    Float4 o2 = loom::vector::load<Float4>(
+        s_out, loom::type::indices{q_local, Index{2}, d0});
+    Float4 o3 = loom::vector::load<Float4>(
+        s_out, loom::type::indices{q_local, Index{3}, d0});
+    Float4 w0v = w0;
+    Float4 w1v = w1;
+    Float4 w2v = w2;
+    Float4 w3v = w3;
+    Float4 invv = inv_denom;
+    Float4 numer = loom::vector::fmaf(
+        o3, w3v,
+        loom::vector::fmaf(o2, w2v,
+                           loom::vector::fmaf(o1, w1v, o0 * w0v)));
+    BFloat4 out_bf = loom::convert<BFloat4>(numer * invv);
+    Index qhead = kv_head * Index{2} + q_local;
+    Index obase = qhead * Index{kDecoderHeadDim};
+    loom::vector::store(out_bf, ov, loom::type::indices{Index{0}, obase + d0});
+  }
+}
+
+LOOM_DEVICE LOOM_TEMPLATE_DEF(qwen_tts_qkv_rope_attn_decode_impl)
+[[loom::priority(1)]]
+void qwen_tts_qkv_rope_attn_decode_fallback(
+    loom::type::buffer<unsigned char> work,
+    loom::type::buffer<const BFloat> q_in,
+    loom::type::buffer<const BFloat> k_in,
+    loom::type::buffer<const BFloat> v_in,
+    loom::type::buffer<const BFloat> q_norm_weight,
+    loom::type::buffer<const BFloat> k_norm_weight,
+    loom::type::buffer<unsigned char> streams, Offset layer_offset,
+    loom::type::buffer<BFloat> output, int pos_arg) {
+  // Single-subgroup portable fallback (x86:avx2 lanes=8, gfx9 lanes=64):
+  // zero alloca, zero barriers, pure SSA registers for 8 RoPE pairs/lane.
+  Index kv_head = static_cast<Index>(loom::kernel::workgroup::id.x);
+  loom::assume(loom::predicate::range(kv_head, 0, kDecoderKvHeads - 1));
+  Index lane = static_cast<Index>(loom::kernel::workitem::id.x);
+  Index lanes = static_cast<Index>(loom::kernel::workgroup::size.x);
+
+  int base_pos_i32 = loom::index::cast<int>(resolve_position(pos_arg, work));
+  Index base_pos = loom::index::cast(base_pos_i32);
+  loom::assume(loom::predicate::range(base_pos, 0, kContextCapacity - 1));
+  Index count = base_pos + Index{1};
+  Offset row_offset = loom::index::scale(work_row(work), Offset{kStreamBytes});
+  Offset kv_offset = row_offset + layer_offset;
+
+  auto qv = loom::buffer::view<1, kDecoderDim>(q_in, {});
+  auto kv_in_k = loom::buffer::view<1, kDecoderKvHeads * kDecoderHeadDim>(k_in, {});
+  auto kv_in_v = loom::buffer::view<1, kDecoderKvHeads * kDecoderHeadDim>(v_in, {});
+  auto qnw = loom::buffer::view<kDecoderHeadDim>(q_norm_weight, {});
+  auto knw = loom::buffer::view<kDecoderHeadDim>(k_norm_weight, {});
+  auto kv_rw = loom::buffer::view<2, kDecoderKvHeads, kContextCapacity,
+                                  kDecoderHeadDim>(
+      loom::buffer::cast<BFloat>(streams), kv_offset, {});
+  auto kv_ro = loom::buffer::view<2, kDecoderKvHeads, kContextCapacity,
+                                  kDecoderHeadDim>(
+      loom::buffer::cast<const BFloat>(streams), kv_offset, {});
+  auto ov = loom::buffer::view<1, kDecoderDim>(output, {});
+
+  float pos_f = static_cast<float>(base_pos_i32);
+  Index kbase = kv_head * Index{kDecoderHeadDim};
+
+  // K norm + RoPE + store to KV cache; V store to KV cache.
+  float ksq_local = 0.0f;
+  for (Index d = lane; d < Index{kDecoderHeadDim}; d = d + lanes) {
+    loom::assume(loom::predicate::range(d, 0, kDecoderHeadDim - 1));
+    float x = static_cast<float>(loom::view::load(kv_in_k, Index{0}, kbase + d));
+    ksq_local = ksq_local + x * x;
+  }
+  float kinv = loom::scalar::rsqrtf(
+      loom::kernel::workgroup::reduce::addf(ksq_local) /
+          static_cast<float>(kDecoderHeadDim) + 1.0e-6f);
+  for (Index i = lane; i < Index{kDecoderHeadDim / 2}; i = i + lanes) {
+    loom::assume(loom::predicate::range(i, 0, kDecoderHeadDim / 2 - 1));
+    Index i2 = i + Index{kDecoderHeadDim / 2};
+    float x1 = static_cast<float>(loom::view::load(kv_in_k, Index{0}, kbase + i));
+    float x2 = static_cast<float>(loom::view::load(kv_in_k, Index{0}, kbase + i2));
+    float w1 = static_cast<float>(loom::view::load(knw, i));
+    float w2 = static_cast<float>(loom::view::load(knw, i2));
+    float v1 = bf16_round(bf16_round(x1 * kinv) * w1);
+    float v2 = bf16_round(bf16_round(x2 * kinv) * w2);
+    float freq = loom::scalar::expf(
+        -0.21586735246819178f * static_cast<float>(loom::index::cast<int>(i)));
+    float ang = pos_f * freq;
+    float c = bf16_round(loom::scalar::cosf(ang));
+    float s = bf16_round(loom::scalar::sinf(ang));
+    BFloat o1 = static_cast<BFloat>(
+        bf16_round(bf16_round(v1 * c) + bf16_round(-v2 * s)));
+    BFloat o2 = static_cast<BFloat>(
+        bf16_round(bf16_round(v2 * c) + bf16_round(v1 * s)));
+    loom::view::store(o1, kv_rw, Index{0}, kv_head, base_pos, i);
+    loom::view::store(o2, kv_rw, Index{0}, kv_head, base_pos, i2);
+  }
+  for (Index d = lane; d < Index{kDecoderHeadDim}; d = d + lanes) {
+    loom::assume(loom::predicate::range(d, 0, kDecoderHeadDim - 1));
+    BFloat vv = loom::view::load(kv_in_v, Index{0}, kbase + d);
+    loom::view::store(vv, kv_rw, Index{1}, kv_head, base_pos, d);
+  }
+
+  // Two query heads per KV head, holding up to 8 RoPE pairs per lane in SSA.
+  for (Index q_loc = Index{0}; q_loc < Index{2}; q_loc = q_loc + Index{1}) {
+    loom::assume(loom::predicate::range(q_loc, 0, 1));
+    Index qhead = kv_head * Index{2} + q_loc;
+    Index qbase = qhead * Index{kDecoderHeadDim};
+    float qsq_local = 0.0f;
+    for (Index d = lane; d < Index{kDecoderHeadDim}; d = d + lanes) {
+      loom::assume(loom::predicate::range(d, 0, kDecoderHeadDim - 1));
+      float x = static_cast<float>(loom::view::load(qv, Index{0}, qbase + d));
+      qsq_local = qsq_local + x * x;
+    }
+    float qinv = loom::scalar::rsqrtf(
+        loom::kernel::workgroup::reduce::addf(qsq_local) /
+            static_cast<float>(kDecoderHeadDim) + 1.0e-6f);
+
+    float qlo[8];
+    float qhi[8];
+    float alo[8];
+    float ahi[8];
+    [[loom::unroll]] for (int k = 0; k < 8; ++k) {
+      Index i = lane + Index{k} * lanes;
+      alo[k] = 0.0f;
+      ahi[k] = 0.0f;
+      if (i < Index{kDecoderHeadDim / 2}) {
+        loom::assume(loom::predicate::range(i, 0, kDecoderHeadDim / 2 - 1));
+        Index i2 = i + Index{kDecoderHeadDim / 2};
+        float x1 = static_cast<float>(loom::view::load(qv, Index{0}, qbase + i));
+        float x2 = static_cast<float>(loom::view::load(qv, Index{0}, qbase + i2));
+        float w1 = static_cast<float>(loom::view::load(qnw, i));
+        float w2 = static_cast<float>(loom::view::load(qnw, i2));
+        float v1 = bf16_round(bf16_round(x1 * qinv) * w1);
+        float v2 = bf16_round(bf16_round(x2 * qinv) * w2);
+        float freq = loom::scalar::expf(
+            -0.21586735246819178f * static_cast<float>(loom::index::cast<int>(i)));
+        float ang = pos_f * freq;
+        float c = bf16_round(loom::scalar::cosf(ang));
+        float s = bf16_round(loom::scalar::sinf(ang));
+        qlo[k] = bf16_round(bf16_round(v1 * c) + bf16_round(-v2 * s));
+        qhi[k] = bf16_round(bf16_round(v2 * c) + bf16_round(v1 * s));
+      } else {
+        qlo[k] = 0.0f;
+        qhi[k] = 0.0f;
+      }
+    }
+
+    float m = -1.0e30f;
+    float l = 0.0f;
+    for (Index j = Index{0}; j < count; j = j + Index{1}) {
+      loom::assume(loom::predicate::range(j, 0, kContextCapacity - 1));
+      float part = 0.0f;
+      [[loom::unroll]] for (int k = 0; k < 8; ++k) {
+        Index i = lane + Index{k} * lanes;
+        if (i < Index{kDecoderHeadDim / 2}) {
+          loom::assume(loom::predicate::range(i, 0, kDecoderHeadDim / 2 - 1));
+          Index i2 = i + Index{kDecoderHeadDim / 2};
+          float k1 = static_cast<float>(
+              loom::view::load(kv_ro, Index{0}, kv_head, j, i));
+          float k2 = static_cast<float>(
+              loom::view::load(kv_ro, Index{0}, kv_head, j, i2));
+          part = part + qlo[k] * k1 + qhi[k] * k2;
+        }
+      }
+      float dot = loom::kernel::workgroup::reduce::addf(part);
+      float sc = bf16_round(bf16_round(dot) * 0.08838834764831845f);
+      float m_new = sc > m ? sc : m;
+      float alpha = (l > 0.0f) ? loom::scalar::expf(m - m_new) : 0.0f;
+      float p = loom::scalar::expf(sc - m_new);
+      l = l * alpha + p;
+      [[loom::unroll]] for (int k = 0; k < 8; ++k) {
+        Index i = lane + Index{k} * lanes;
+        if (i < Index{kDecoderHeadDim / 2}) {
+          loom::assume(loom::predicate::range(i, 0, kDecoderHeadDim / 2 - 1));
+          Index i2 = i + Index{kDecoderHeadDim / 2};
+          float v1 = static_cast<float>(
+              loom::view::load(kv_ro, Index{1}, kv_head, j, i));
+          float v2 = static_cast<float>(
+              loom::view::load(kv_ro, Index{1}, kv_head, j, i2));
+          alo[k] = alo[k] * alpha + p * v1;
+          ahi[k] = ahi[k] * alpha + p * v2;
+        }
+      }
+      m = m_new;
+    }
+
+    float inv_l = 1.0f / l;
+    [[loom::unroll]] for (int k = 0; k < 8; ++k) {
+      Index i = lane + Index{k} * lanes;
+      if (i < Index{kDecoderHeadDim / 2}) {
+        loom::assume(loom::predicate::range(i, 0, kDecoderHeadDim / 2 - 1));
+        Index i2 = i + Index{kDecoderHeadDim / 2};
+        loom::view::store(static_cast<BFloat>(alo[k] * inv_l), ov, Index{0},
+                          qbase + i);
+        loom::view::store(static_cast<BFloat>(ahi[k] * inv_l), ov, Index{0},
+                          qbase + i2);
+      }
+    }
+  }
+}
+
+static loom::kernel::configuration config_qkv_rope_attn_decode() {
+  unsigned wg = loom::target::subgroup::size();
+  if (wg == 32u) {
+    return {{static_cast<unsigned>(kDecoderKvHeads), 1u, 1u}, {256u, 1u, 1u}};
+  }
+  return {{static_cast<unsigned>(kDecoderKvHeads), 1u, 1u}, {wg, 1u, 1u}};
+}
+
+[[loom::kernel(config_qkv_rope_attn_decode),
+  loom::symbol("qwen_tts_dec_qkv_rope_attn_decode")]]
+void qwen_tts_dec_qkv_rope_attn_decode(
+    loom::type::buffer<unsigned char> work,
+    loom::type::buffer<const BFloat> q_in,
+    loom::type::buffer<const BFloat> k_in,
+    loom::type::buffer<const BFloat> v_in,
+    loom::type::buffer<const BFloat> q_norm_weight,
+    loom::type::buffer<const BFloat> k_norm_weight,
+    loom::type::buffer<unsigned char> streams, Offset layer_offset,
+    loom::type::buffer<BFloat> output, int pos_arg) {
+  loom::template_apply<qwen_tts_qkv_rope_attn_decode_impl>(
+      work, q_in, k_in, v_in, q_norm_weight, k_norm_weight, streams,
+      layer_offset, output, pos_arg);
+}
+
 // --- SwiGLU --------------------------------------------------------------
 
 template <loom::type::size_type DimN>

@@ -488,17 +488,12 @@ void qwen_tts_predictor(
           work, h_const, loom::command::base(ln1), pred_n1, 1);
       loom::kernel::launch<qwen_tts_lin_pred_qkv>(
           n_const, qw_base, kw_base, vw_base, pred_q1, pred_k1, pred_v1);
-      loom::kernel::launch<qwen_tts_dec_q_prepare>(
-          work, pred_q1, loom::command::base(qn), pred_qp1, 1, pos_i);
-      loom::kernel::launch<qwen_tts_dec_kv_prepare>(
-          work, pred_k1, pred_v1, loom::command::base(kn), streams,
-          layer_offset, 1, pos_i);
-      loom::kernel::launch<qwen_tts_dec_decode_attn_stage1>(
-          work, pred_qp1, streams, layer_offset, partial_out, partial_max,
-          partial_sum, attn_weights, pos_i);
-      loom::kernel::launch<qwen_tts_dec_decode_attn_stage2>(
-          work, streams, layer_offset, partial_out, partial_max, partial_sum,
-          attn_weights, pred_a1, pos_i);
+      loom::kernel::launch<qwen_tts_dec_qkv_rope_attn_decode>(
+          work, loom::buffer::cast<const BFloat>(pred_q1),
+          loom::buffer::cast<const BFloat>(pred_k1),
+          loom::buffer::cast<const BFloat>(pred_v1),
+          loom::command::base(qn), loom::command::base(kn),
+          streams, layer_offset, pred_a1, pos_i);
       loom::kernel::launch<qwen_tts_lin_po_decode>(
           loom::buffer::cast<const BFloat>(pred_a1), ow_base, h_const, pred_h1);
       loom::kernel::launch<qwen_tts_pred_rmsnorm>(
@@ -671,17 +666,12 @@ void qwen_tts_talker(
         work, h_const, loom::command::base(ln1), talker_normed, 1);
     loom::kernel::launch<qwen_tts_lin_talker_qkv>(
         n_const, qw_base, kw_base, vw_base, talker_q, talker_k, talker_v);
-    loom::kernel::launch<qwen_tts_dec_q_prepare>(
-        work, talker_q, loom::command::base(qn), talker_qp, 1, -1);
-    loom::kernel::launch<qwen_tts_dec_kv_prepare>(
-        work, talker_k, talker_v, loom::command::base(kn), streams,
-        layer_offset, 1, -1);
-    loom::kernel::launch<qwen_tts_dec_decode_attn_stage1>(
-        work, talker_qp, streams, layer_offset, partial_out, partial_max,
-        partial_sum, attn_weights, -1);
-    loom::kernel::launch<qwen_tts_dec_decode_attn_stage2>(
-        work, streams, layer_offset, partial_out, partial_max, partial_sum,
-        attn_weights, talker_attn, -1);
+    loom::kernel::launch<qwen_tts_dec_qkv_rope_attn_decode>(
+        work, loom::buffer::cast<const BFloat>(talker_q),
+        loom::buffer::cast<const BFloat>(talker_k),
+        loom::buffer::cast<const BFloat>(talker_v),
+        loom::command::base(qn), loom::command::base(kn),
+        streams, layer_offset, talker_attn, -1);
     loom::kernel::launch<qwen_tts_lin_o_decode>(
         loom::buffer::cast<const BFloat>(talker_attn), ow_base, h_const,
         talker_hidden);
