@@ -1,5 +1,6 @@
 # Local artifacts and checkpoint/weight files are never tracked.
 /parameter/
+/parameter_06b/
 /models/
 /checkpoints/
 /asset/
@@ -20,4 +21,5 @@
 *.loombc
 __pycache__/
 *.pyc
-parameter_06b/
+._*
+.DS_Store

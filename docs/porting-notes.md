@@ -1,7 +1,8 @@
 # Qwen3-TTS-12Hz porting notes
 
 Status: **1.7B CustomVoice, VoiceDesign and Base (x-vector clone) implemented,
-validated, and served on gfx11 + x86:avx2 CPU** (2026-12-25). Human listening
+validated, and served on gfx11 + x86:avx2 CPU** (2026-12-25); **0.6B
+CustomVoice (`custom-0.6b`)** added on speech ABI 2 (2026-12-26). Human listening
 bake-off packet is delivered for V4; the final companion-voice choice remains a
 human/lead decision (see §Validation record).
 
@@ -735,15 +736,59 @@ same server/card/params (`scratch/bench_gpu_opt3_sm.json`,
   `zh_02` bit-exact 55.07 s/3.52 s (RTF 15.65), within noise of pass 2
   (the tiled path is gated on wave32 lanes; CPU keeps the scalar fallback).
 
+## 0.6B CustomVoice variant (`custom-0.6b`)
+
+- **Checkpoint / card origin:** `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` @
+  `85e237c12c027371202489a0ec509ded67b5e4b5` (`checkpoint_custom_06b` in
+  `model.json`). Exposed as variant `custom-0.6b` and preset `custom-0.6b`.
+- **Architecture and implementation (`program/model/commands_06b.cxx`, included
+  by `program/model/commands.cxx`):**
+  - Talker: `hidden_size = 1024` (`kTalkerDim06B`), `ffn = 3072`
+    (`kTalkerFfn06B`), 28 layers, 16 Q / 8 KV heads (`head_dim = 128`), BF16
+    native weights.
+  - Code predictor: 5-layer 1024-dim predictor across 15 codebooks; because
+    `kTalkerDim06B == kPredictorDim == 1024`, the MTP input is identity (no
+    `small_to_mtp_projection` linear layer).
+  - Defines 8 1024-dim kernels (`tts_prefill_assemble_06b`,
+    `tts_store_talker_input_06b`, `tts_copy_talker_input_from_stream_06b`,
+    `tts_store_past_hidden_06b`, `tts_build_pred_input_06b`,
+    `tts_pred_embed_token_06b`, `tts_sum_codec_embeddings_06b`,
+    `tts_store_output_embedding_06b`) and 3 command programs
+    (`qwen_tts_prefill_06b`, `qwen_tts_predictor_06b`, `qwen_tts_talker_06b`).
+- **Config dispatch (`program/service/speech/prepare.cxx`):**
+  - `custom-0.6b` configures `tts.variant_type = 0` and `tts.model_size = 1`.
+  - When `tts.model_size == 1`, `speech_prepare_v2` binds
+    `qwen_tts_prefill_06b`, `qwen_tts_predictor_06b`, and `qwen_tts_talker_06b`
+    while reusing `qwen_tts_decode` (the shared F32 12 Hz speech-tokenizer
+    decoder) and the speech ABI 2 control program.
+- **Assets (`parameter_06b/`, git-ignored):**
+  - `parameter_06b/model.safetensors`: `1,811,626,576` B
+  - `parameter_06b/speech_tokenizer.safetensors`: `682,293,092` B
+  - Exact `weights_bytes`: `2,493,919,668` B; shares `tokenizer.json` and the
+    11 `voice/custom/*.wav` CustomVoice tags (`serena`, `vivian`, `uncle_fu`,
+    `ryan`, `aiden`, `ono_anna`, `sohee`, `eric`, `dylan`, `vivian-zh`,
+    `ryan-zh`).
+- **Validation status (verified facts only):**
+  - `model.json` passes HRX `ModelCard.parse()` and preset selection for all
+    four presets (`custom`, `voicedesign`, `base`, `custom-0.6b`).
+  - `test/run_compile_reports.py` passes **357/357** checks with zero warnings
+    or errors on `x86:avx2` and `amdgpu:gfx1151` (167 kernel roots × 2 targets
+    = 334 including all 8 `*_06b` kernels; 7 control roots ×
+    `tts.model_size ∈ {0, 1}` = 14 on `vm:core`; 9 `command.def` `loom-link`
+    checks including `qwen_tts_prefill_06b`, `qwen_tts_predictor_06b`, and
+    `qwen_tts_talker_06b`).
+  - Full V1 oracle, V3 28-case ASR loop-back, V4 blind listening, and V5
+    serving latency/RTF benchmarks for `custom-0.6b` are not yet recorded.
+
 ## Remaining limits and follow-ups
 
 - **Base transcript-conditioned clone (ICL):** ABI 2 upload has no transcript
   field; implemented `x_vector_only_mode`. A future ABI extension or upload
   option should carry reference text plus codec-encoder reference codes for
   ICL quality; the x-vector path is already working and validated.
-- **0.6B CustomVoice/Base** checkpoints are archived but no 0.6B variant/preset
-  is implemented (model_size config exists; geometry/talker variants would be
-  a follow-up).
+- **0.6B Base:** `Qwen3-TTS-12Hz-0.6B-Base` checkpoint is archived but not
+  yet ported (`Qwen3-TTS-12Hz-0.6B-CustomVoice` is implemented as preset
+  `custom-0.6b`; see §0.6B CustomVoice variant above).
 - **`x86:scalar`** compiler math-policy gap LOWERING/034 confirmed; `x86:avx2`
   is the supported CPU reference.
 - **Human listening** (V4): lead reported no obvious output quality issues on

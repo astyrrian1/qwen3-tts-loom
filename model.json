@@ -4,7 +4,7 @@
   "model": {
     "id": "Qwen/Qwen3-TTS-12Hz-1.7B",
     "name": "Qwen3-TTS-12Hz 1.7B",
-    "description": "Qwen3-TTS-12Hz 1.7B speech generation (CustomVoice timbres with style instructions, VoiceDesign description-driven voices, and Base voice cloning) on the Loom speech service ABI 2.",
+    "description": "Qwen3-TTS-12Hz speech generation (1.7B CustomVoice, VoiceDesign, and Base voice cloning, plus 0.6B CustomVoice) on the Loom speech service ABI 2.",
     "origin": {
       "kind": "hf",
       "repository": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
@@ -320,7 +320,7 @@
       }
     },
     "custom-0.6b": {
-      "description": "Qwen3-TTS-12Hz-0.6B-CustomVoice BF16 checkpoint with nine stock timbres for low-latency streaming speech.",
+      "description": "Qwen3-TTS-12Hz-0.6B-CustomVoice BF16 checkpoint with nine stock timbres plus style/emotion instructions; bilingual English/Chinese voice IDs.",
       "services": {
         "speech": {
           "programs": [
@@ -501,7 +501,7 @@
         "pending_requests": 4
       },
       "memory": {
-        "weights_bytes": 2515000000,
+        "weights_bytes": 2493919668,
         "workload": "Original BF16 talker and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
       },
       "request": {

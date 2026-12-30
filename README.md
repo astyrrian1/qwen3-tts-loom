@@ -17,11 +17,11 @@ stack in the middle.
   | `Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice` | `0c0e3051f131929182e2c023b9537f8b1c68adfe` | CustomVoice variant |
   | `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` | `5ecdb67327fd37bb2e042aab12ff7391903235d3` | VoiceDesign variant |
   | `Qwen/Qwen3-TTS-12Hz-1.7B-Base` | `fd4b254389122332181a7c3db7f27e918eec64e3` | Base clone variant |
-  | `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` | `85e237c12c027371202489a0ec509ded67b5e4b5` | archived, not yet ported |
+  | `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` | `85e237c12c027371202489a0ec509ded67b5e4b5` | CustomVoice 0.6B variant |
   | `Qwen/Qwen3-TTS-12Hz-0.6B-Base` | `5d83992436eae1d760afd27aff78a71d676296fc` | archived, not yet ported |
   | `Qwen/Qwen3-TTS-Tokenizer-12Hz` | `7dd38ad4e9bad454aae9cd937d0cd577604fe229` | codec reference |
 
-- **Card variants / presets (1.7B, BF16 native weights):**
+- **Card variants / presets (BF16 native weights):**
   - `custom-1.7b` / preset `custom` — CustomVoice; 9 stock timbres plus
     `vivian-zh` and `ryan-zh` bilingual English/Chinese IDs, optional
     `instructions` for style/emotion. Voices: `serena`, `vivian`, `uncle_fu`,
@@ -35,6 +35,11 @@ stack in the middle.
     `POST /v1/audio/voices`. The ABI 2 upload carries audio only, so this port
     implements `x_vector_only_mode` (no reference transcript / ICL path); see
     limits below.
+  - `custom-0.6b` / preset `custom-0.6b` — 0.6B CustomVoice
+    (`hidden_size=1024`, `ffn=3072`, 28 layers, `tts.model_size=1`); same 9
+    stock timbres plus `vivian-zh` and `ryan-zh` bilingual English/Chinese
+    IDs, optional `instructions` for style/emotion, and the shared F32 12 Hz
+    speech-tokenizer decoder.
 - **Output / service:** 24 kHz mono signed PCM16 through speech ABI 2,
   streaming blocks (first 8 frames = 0.64 s, then 16-frame chunks = 1.28 s),
   deterministic greedy test mode (`seed = 0xFFFFFFFFFFFFFFFF`), seeded
@@ -54,6 +59,7 @@ program/model/                   C++/Loom kernels and command programs
   talker.cxx / linear.cxx        BF16 Qwen3 transformer/attention/RMSNorm/RoPE/SwiGLU/linear
   prefill.cxx                    prompt embedding assembly, predictor glue, codec embedding sum, sampling
   commands.cxx                   5 command stages: prefill, predictor, talker, decode, upload
+  commands_06b.cxx               0.6B talker/predictor kernels and command stages (included by commands.cxx)
   config.cxx / weights.loom      variant config defaults and checkpoint policy
 program/service/speech/          ABI 2 prepare/control/voice programs
 voice/custom/*.wav               one-sample stock-voice tags
@@ -72,9 +78,12 @@ tools/                           checkpoint/tokenizer verification helpers
 - Verified Qwen3-TTS 12 Hz checkpoints at the pinned revisions (HF cache or
   `/archive` copy; never commit weights). For direct local serving place
   symlinks/copies next to `model.json` as git-ignored paths:
-  `parameter/model.safetensors`, `parameter/speech_tokenizer.safetensors`,
-  and `tokenizer.json`. Select the checkpoint matching the chosen preset
-  (CustomVoice / VoiceDesign / Base).
+  `parameter/model.safetensors` and `parameter/speech_tokenizer.safetensors`
+  for the 1.7B presets (`custom`, `voicedesign`, `base`), or
+  `parameter_06b/model.safetensors` and
+  `parameter_06b/speech_tokenizer.safetensors` for `custom-0.6b`, plus the
+  shared `tokenizer.json`. Select the checkpoint matching the chosen preset
+  (1.7B CustomVoice / VoiceDesign / Base, or 0.6B CustomVoice).
 - A Loom-supported device: AMD Radeon PRO W7900 (`amdgpu://1` in the workspace
   under the exclusive `gpu-lock`) or x86-64 CPU (`--device=task`,
   `--pool_backing=fixed`). `x86:scalar` currently hits the same
@@ -89,6 +98,11 @@ cd /home/stella/media-hub-ws/sources/qwen3-tts-loom
 # GPU (W7900, GPU 1 only; wrap the lifecycle in gpu-lock when working in the workspace)
 "$BIN/loom-serve" --device=amdgpu://1 --pool_backing=elastic \
   --memory_bytes=10gib --workers=8 --model=model.json --preset=custom \
+  --listen=127.0.0.1:18080
+
+# GPU (0.6B CustomVoice; uses parameter_06b/ weights)
+"$BIN/loom-serve" --device=amdgpu://1 --pool_backing=elastic \
+  --memory_bytes=6gib --workers=8 --model=model.json --preset=custom-0.6b \
   --listen=127.0.0.1:18080
 
 # CPU
@@ -178,11 +192,12 @@ oracle environment) plus the per-stage measurements recorded in
 
 ## Benchmarks
 
-These are informal client-side sanity numbers from the development workstation
-**as-is** — the headless compute AMD Radeon Pro W7900 (`amdgpu://1`) running
-under a self-imposed **204 W board power cap** (intentional, for stability
-under sustained load). They are not a claim about what an uncapped card or a
-different host can do.
+These are informal client-side sanity numbers for the **1.7B CustomVoice
+(`custom`) preset** from the development workstation **as-is** — the headless
+compute AMD Radeon Pro W7900 (`amdgpu://1`) running under a self-imposed
+**204 W board power cap** (intentional, for stability under sustained load).
+They are scoped to that specific hardware/preset and are not a claim about
+`custom-0.6b`, an uncapped card, or a different host.
 
 ### Test workstation
 
@@ -289,16 +304,19 @@ time. The F32 decoder preserves native checkpoint precision and bit-exact
 output relative to the pre-optimization port (76.01 dB SNR against the native
 F32 reference oracle in V1); no quantization is used. V3 ASR loop-back and V4
 human listening are separate from these performance numbers; the 35-clip
-blind bake-off packet and notes are in `scratch/bakeoff/`. The 0.6B variants
-are archived but not implemented, and no Vulkan path is claimed for this
-package. Numbers are from the specific host and 204 W GPU cap above; expect
+blind bake-off packet and notes are in `scratch/bakeoff/`. The tables above
+cover the 1.7B CustomVoice (`custom`) preset on the specific W7900 host and
+204 W GPU cap listed above; `custom-0.6b` is implemented (`0.6B-Base`
+remains unported), and no Vulkan path is claimed for this package. Expect
 different absolute latencies on other hardware, and CPU timings use the
 portable scalar fallback.
 
 ## Status and known limits
 
-Validation evidence (V1–V5) is recorded in
-[`docs/porting-notes.md`](docs/porting-notes.md). Summary: V1 tokenizer exact,
+Validation evidence (V1–V5 for the 1.7B family on the W7900 dev workstation,
+plus `custom-0.6b` port and compile checks) is recorded in
+[`docs/porting-notes.md`](docs/porting-notes.md). 1.7B summary (W7900 dev
+host, 204 W cap): V1 tokenizer exact,
 codec 76.01 dB SNR, Base x-vector corr 0.999998; V2 compile 325/325 reports
 PASS (159 kernel roots), isolated kernel bench 16/16, CPU+GPU unit/sanitizer
 4/4, smoke+boundary all variants, materialized `loom-fetch` card serves; V3 GPU
@@ -316,8 +334,13 @@ baseline 20–26). Known limits:
   reference-text ICL track). The model card notes cloning quality is somewhat
   lower in this mode; transcript-conditioned ICL would require an upload
   transcript channel/ABI extension.
-- **0.6B variants:** checkpoints are archived; only the 1.7B family is
-  implemented in v0.
+- **0.6B variants:** `Qwen3-TTS-12Hz-0.6B-CustomVoice` is implemented as
+  variant/preset `custom-0.6b` (`tts.model_size=1`,
+  `program/model/commands_06b.cxx`, `parameter_06b/`);
+  `Qwen3-TTS-12Hz-0.6B-Base` remains archived and unported. The V1–V5
+  oracle, ASR loop-back, and W7900 benchmark tables above cover the 1.7B
+  family; equivalent full-corpus V1/V3/V4/V5 runs for `custom-0.6b` are not
+  yet recorded.
 - **`x86:scalar`:** blocked by the accepted `LOWERING/034` target math-policy
   gap (same as Qwen3-ASR); `x86:avx2` is the CPU target.
 - **Greedy oracle near-ties:** BF16 accumulation-order differences stay within
