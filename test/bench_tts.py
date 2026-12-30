@@ -6,6 +6,7 @@ Loom-Request-Metrics trailer are measured without buffering the whole stream.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import pathlib
@@ -114,7 +115,7 @@ def raw_request(url, payload, timeout=900):
                 if first_audio is None:
                     first_audio = now
                     first_audio_bytes = data[:2]
-                chunks.append((now - start, len(data) // 2, data[:2]))
+                chunks.append((now - start, len(data) // 2, data))
                 if first_audio_bytes == b"":
                     first_audio_bytes = data[:2]
     else:
@@ -124,7 +125,7 @@ def raw_request(url, payload, timeout=900):
         if data:
             total = len(data)
             first_audio = now
-            chunks.append((now - start, len(data) // 2, data[:2]))
+            chunks.append((now - start, len(data) // 2, data))
     end = time.time()
     f.close()
     sock.close()
@@ -141,6 +142,7 @@ def raw_request(url, payload, timeout=900):
         "chunk_count": len(chunks),
         "chunk_audio_s": [c[1] / 24000.0 for c in chunks],
         "chunk_times_s": [c[0] for c in chunks],
+        "pcm_sha256": hashlib.sha256(b"".join(c[2] for c in chunks)).hexdigest(),
         "trailer": trailer,
     }
 
@@ -233,7 +235,8 @@ def main():
               f"p95 {percentile(ttfa,0.95)*1000:.1f} ms, "
               f"RTF p50 {statistics.median(rtf):.3f}, "
               f"audio {warm[-1]['audio_seconds']:.2f} s, "
-              f"chunks {[r['chunk_count'] for r in warm]}")
+              f"chunks {[r['chunk_count'] for r in warm]}, "
+              f"PCM {' '.join(sorted({r['pcm_sha256'][:12] for r in warm}))}")
 
     if args.cancel:
         case = cases[0][1]
