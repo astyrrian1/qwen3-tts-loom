@@ -769,6 +769,10 @@ unit tests on the CPU. Name all three in `run_compile_reports.py --targets`: the
 default leaves out `x86:avx512`, which `loom-serve` picks on a CPU that has it.
 `run_loom_bench.py` was tried on the CPU only, with one kernel.
 
+A clean sweep does not prove that the server can compile: `loom-serve` has
+refused a kernel for `x86-avx512` that `loom-compile` accepts for `x86:avx512`.
+Start the server once.
+
 CustomVoice speaks on the CPU and on gfx1151 (Strix Halo). One greedy sentence,
 twice on each, gave the same PCM both times, but the two devices differ: 67,200
 and 71,040 samples. The cause was not traced. gfx1151 took 3.4 s for these
