@@ -21,6 +21,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIBRARIES = {
     "kernels": [
         "test/loom/test_kernels.cxx",
+        "program/model/vector_math.loom",
     ],
 }
 

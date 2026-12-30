@@ -477,7 +477,7 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN,
             wv_view, loom::type::indices{row, channel});
         Float8 xf = loom::convert<Float8>(xv);
         Float8 wf = loom::convert<Float8>(wv);
-        sum = loom::vector::fmaf(wf, xf, sum);
+        sum = vector_fmaf(wf, xf, sum);
       }
       float partial = loom::vector::reduce::addf(sum, 0.0f);
       float r = loom::kernel::workgroup::reduce::addf(partial);
@@ -566,7 +566,7 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN>
           wv, loom::type::indices{row, channel});
       Float8 xf = loom::convert<Float8>(xv);
       Float8 wf = loom::convert<Float8>(w);
-      sum = loom::vector::fmaf(wf, xf, sum);
+      sum = vector_fmaf(wf, xf, sum);
     }
     float partial = loom::vector::reduce::addf(sum, 0.0f);
     float r = loom::kernel::workgroup::reduce::addf(partial);
