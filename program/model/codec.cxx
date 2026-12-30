@@ -882,10 +882,10 @@ template <loom::type::size_type CoutN, loom::type::size_type CinN,
   Index total = Index{kKV * kCoutV * kCinV};
   for (Index idx = grid_index(); idx < total; idx = idx + grid_stride()) {
     loom::assume(loom::predicate::lt(idx, total));
-    Index ci = idx % Index{kCinV};
     Index rem = idx / Index{kCinV};
-    Index co = rem % Index{kCoutV};
+    Index ci = idx - rem * Index{kCinV};
     Index kk = rem / Index{kCoutV};
+    Index co = rem - kk * Index{kCoutV};
     loom::assume(loom::predicate::range(ci, 0, kCinV - 1));
     loom::assume(loom::predicate::range(co, 0, kCoutV - 1));
     loom::assume(loom::predicate::range(kk, 0, kKV - 1));
@@ -1701,10 +1701,10 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
   Index total = Index{kKV * kCoutV * kCinV};
   for (Index idx = grid_index(); idx < total; idx = idx + grid_stride()) {
     loom::assume(loom::predicate::lt(idx, total));
-    Index ci = idx % Index{kCinV};
     Index rem = idx / Index{kCinV};
-    Index co = rem % Index{kCoutV};
+    Index ci = idx - rem * Index{kCinV};
     Index kk = rem / Index{kCoutV};
+    Index co = rem - kk * Index{kCoutV};
     loom::assume(loom::predicate::range(ci, 0, kCinV - 1));
     loom::assume(loom::predicate::range(co, 0, kCoutV - 1));
     loom::assume(loom::predicate::range(kk, 0, kKV - 1));

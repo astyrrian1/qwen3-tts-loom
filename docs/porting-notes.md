@@ -873,34 +873,36 @@ portability:
 
 The port was written with `ad1e21cf40`, one commit on top of upstream
 `ca2bea57`. That commit changes only the C++ importer. With upstream's own
-build of `ca2bea57` (hrx-loom 0.3.1.dev0), the port needs one change, which
-keeps the arithmetic:
+build of `ca2bea57` (hrx-loom 0.3.1.dev0), the port needs two changes. Both
+keep the arithmetic:
 
 - **Fused multiply-add on vectors.** Upstream has the operation `vector.fmaf`,
   but no C++ name for it. `program/model/vector_math.loom` therefore defines
   two functions that call it, for 4 and 8 lanes, and `model_math.h` declares
   them as `vector_fmaf`. In `ad1e21cf40`, `loom::vector::fmaf` is that same
-  operation.
-- **`a * b + c` is no substitute**, because it rounds twice.
-- **A C++ helper with one scalar `fmaf` per lane was dropped.** It also rounds
-  once, but it gave 34 of the 159 GPU kernels other machine code than
-  `vector.fmaf` (`tools/compare_gpu_objects.py`), and `loom-serve` could not
-  compile it for `x86-avx512`: too few registers.
+  operation. `a * b + c` is no substitute, because it rounds twice.
+- **One division per level in the weight packers.** They took the quotient and
+  the remainder of the same index. `loom-serve` could not compile that for
+  `x86-avx512`: too few registers. Only the ten packers have other GPU machine
+  code now.
 
 hrx-loom 0.3.0 cannot build this port. It has no exact F32 `expf` and `sinf`,
 and the approximate forms could change the audio.
 
-Checked: all 484 compile reports pass (159 kernels for `x86:avx512`,
-`x86:avx2` and `amdgpu:gfx11-generic`, and 7 control programs), and so do the 4
-unit tests on the CPU. Name all three in `run_compile_reports.py --targets`: the
-default leaves out `x86:avx512`, which `loom-serve` picks on a CPU that has it.
-`run_loom_bench.py` was tried on the CPU only, with one kernel.
+Checked: all 552 compile reports pass (173 kernels for `x86:avx512`,
+`x86:avx2` and `amdgpu:gfx11-generic`, 14 control programs and 19 command
+programs), and so do the 22 unit tests on the CPU. Name all three in
+`run_compile_reports.py --targets`: the default leaves out `x86:avx512`, which
+`loom-serve` picks on a CPU that has it.
 
-CustomVoice speaks on the CPU and on gfx1151 (Strix Halo). One greedy sentence,
-twice on each, gave the same PCM both times, but the two devices differ: 67,200
-and 71,040 samples. The cause was not traced. gfx1151 took 3.4 s for these
-2.96 s of audio, in one run that is no benchmark. The PCM was not compared with
-the W7900 results above.
+**A clean sweep does not prove that the server can compile.** `loom-compile`
+accepted the old packers for `x86:avx512`, and `loom-serve` refused them. Start
+the server once.
+
+CustomVoice 1.7B speaks on the CPU. One greedy sentence, twice, gave the same
+PCM both times. Against the kernels before the Strix Halo passes, 137 of 67,200
+samples differ, by one step of 16 bits at most. The GPU was not tried with this
+SDK.
 
 ## Remaining limits and follow-ups
 
