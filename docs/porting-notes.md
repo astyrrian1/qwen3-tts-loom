@@ -829,18 +829,20 @@ add tap by tap, and all of them round once per term, so they give other bits.
 - **Residual:** four of the kernels write their output over the residual. Each
   lane reads only the residual samples that it writes itself.
 
-**No GPU has run these kernels yet.** Checked without one:
+Checked on gfx1151 (Strix Halo) and on the CPU: the server's PCM for one
+sentence, spoken twice, equals that of the old kernels, and all 17 unit tests
+pass. Seven of them are new. They compare the kernels bit by bit with the old
+formula, at real shapes with random inputs. The gfx11 body runs only on the GPU.
+Checked without a GPU:
 
-- All 17 unit tests pass on the CPU. Seven are new: they compare the portable
-  body bit by bit with the old formula, at real shapes with random inputs.
-- The gfx11 body, compiled for gfx11 and run in the kernel interpreter of
-  loom-skills, gives the bits of the old formula at five small shapes, without a
-  race or an access out of bounds.
+- Compiled for gfx11 and run in the kernel interpreter of loom-skills, the gfx11
+  body gives the bits of the old formula at five small shapes, without a race or
+  an access out of bounds.
 - Twelve deliberate mistakes in copies of the kernels, such as a fused
   multiply-add or a missing barrier, each fail the tests that they should fail.
 - All 499 compile reports pass, and exactly these 21 GPU kernels changed.
 
-Nothing is timed.
+The peak of the server's pool stayed at 4.62 GiB. Nothing is timed.
 
 ## Remaining limits and follow-ups
 
