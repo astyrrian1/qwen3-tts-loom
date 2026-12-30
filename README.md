@@ -16,11 +16,12 @@ another machine, with a Radeon PRO W7900 and the SDK `ad1e21cf40`.
 
 - **Works:** the 1.7B CustomVoice model speaks on the GPU and on the CPU. One
   sentence, requested twice on each, gave the same audio both times.
-- **Speed:** the GPU took 3.4 s for 2.96 s of audio, so it is slower than real
-  time. The CPU, on four cores, took about 110 s for 2.80 s. This is one
-  sentence in one run, not a benchmark.
-- **Open:** GPU and CPU do not give the same audio, as the two lengths show.
-  The cause is not known.
+- **Same audio as before:** the codec's transposed convolutions have new
+  kernels. With them this sentence is still the same bit for bit, on gfx1151
+  and on the CPU.
+- **Speed:** not measured yet.
+- **Open:** GPU and CPU do not give the same audio: 2.96 s and 2.80 s for this
+  sentence. The cause is not known.
 - **Not tested here:** VoiceDesign, Base, `loom-fetch`, whether the audio is
   the same as on the W7900, and how it sounds: nobody has listened to it.
 - **Missing before others can use it:** a released SDK that can build the
@@ -29,7 +30,7 @@ another machine, with a Radeon PRO W7900 and the SDK `ad1e21cf40`.
 
 The commands below name the second GPU of a machine (`amdgpu://1`). With only
 one GPU, use `--device=amdgpu`. A pool of 7 GiB (`--memory_bytes=7gib`) was
-enough for this sentence; the peak was 4.3 GiB.
+enough for this sentence; the peak was 4.6 GiB.
 
 ## Model and variants
 
@@ -77,7 +78,8 @@ program/model/                   C++/Loom kernels and command programs
   talker.cxx / linear.cxx        BF16 Qwen3 transformer/attention/RMSNorm/RoPE/SwiGLU/linear
   prefill.cxx                    prompt embedding assembly, predictor glue, codec embedding sum, sampling
   commands.cxx                   5 command stages: prefill, predictor, talker, decode, upload
-  config.cxx / weights.loom      variant config defaults and checkpoint policy
+  config.cxx                     variant config defaults
+  weights.loom                   which weights are repacked when the model loads
   vector_math.loom               fused multiply-add on vectors, which upstream's C++ importer cannot name
 program/service/speech/          ABI 2 prepare/control/voice programs
 voice/custom/*.wav               one-sample stock-voice tags

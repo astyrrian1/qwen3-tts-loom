@@ -779,6 +779,34 @@ and 71,040 samples. The cause was not traced. gfx1151 took 3.4 s for these
 2.96 s of audio, in one run that is no benchmark. The PCM was not compared with
 the W7900 results above.
 
+## Packed transposed convolutions (2026-12-30)
+
+The codec's six transposed convolutions (`tts_codec_up0`, `tts_codec_up1`,
+`tts_codec_b1_tc` to `tts_codec_b4_tc`) have new kernels that give the bits of
+the old ones. Layout and tiles come from `2f5a159`, the Strix Halo kernels on
+`feat/0.6b-and-gfx11-optimizations`. Those round once per term, so they give
+other bits; here the multiply and the add stay separate.
+
+- **Weights:** `weights.loom` has the six tensors repacked when the model
+  loads, from [Cin, Cout, K] to [K, Cout, Cin], with the same values and the
+  same size. All other tensors load unchanged.
+- **Taps:** each output goes straight to its K / stride taps. The old body
+  looped over all K and tested each one.
+- **Tiles:** on gfx11 a workgroup of four waves computes 64 times by 32
+  channels and copies 16 input channels at a time to workgroup memory. Other
+  targets use a portable body with one lane per output sample.
+- **Memory:** the most that the server's pool held rose from 4.31 to 4.62 GiB,
+  on the CPU and on gfx1151.
+- **Order of the additions, as before:** bias, taps, input channels. For a tap
+  before the first input, the gfx11 body adds `0 * w` where the old one skipped
+  the tap. That can only turn a sum of -0 into +0.
+
+Checked on gfx1151 (Strix Halo) and on the CPU: the server's PCM for one
+sentence, spoken twice, equals that of the old kernels, and all 10 unit tests
+pass. Six of them are new. They run the packers and kernels at their real shapes
+with random inputs and compare them bit by bit with the old body. The gfx11 body
+runs only on the GPU. All 499 compile reports pass. Nothing is timed.
+
 ## Remaining limits and follow-ups
 
 - **Base transcript-conditioned clone (ICL):** ABI 2 upload has no transcript

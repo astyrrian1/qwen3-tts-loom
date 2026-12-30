@@ -1,6 +1,91 @@
-// Canonical checkpoint tensors load directly; no preparation transform.
+// Load-time packing of the codec's transposed-convolution weights.
+//
+// @prepare_weight gets every tensor name and returns the size of the packed
+// tensor, or 0 for a tensor that loads unchanged. Packing turns
+// [Cin, Cout, K] into [K, Cout, Cin] with the same values and the same size.
+
+func.decl import("weights") @parameter(%source: i32, %key: buffer, %key_offset: i64, %key_length: i64) -> (buffer, i64)
+
+func.decl import("weights") @input(%source: i32, %key: buffer, %key_offset: i64, %key_length: i64, %offset: i64, %length: i64, %alignment: i64) -> (i64)
+
+func.decl import("prepare") @stage(%root: buffer, %tag: i64) -> (i32)
+
+func.decl import("input") @require(%condition: i32, %diagnostic: buffer)
+
+func.def @equals(%key: buffer, %name: buffer) -> (i1) {
+  %key_length = buffer.length %key
+  %name_length = buffer.length %name
+  %same_length = index.cmp eq, %key_length, %name_length : offset
+  %equal = scf.if %same_length -> (i1) {
+    %origin = index.constant 0 : offset
+    %order = buffer.compare %key[%origin], %name[%origin], %name_length
+    %c0 = scalar.constant 0 : i32
+    %same = scalar.cmpi eq, %order, %c0 : i32
+    scf.yield %same : i1
+  } else {
+    %false = scalar.constant false : i1
+    scf.yield %false : i1
+  }
+  func.return %equal : i1
+}
+
+// Stages command program %root for the tensor %name, which must have %bytes.
+func.def @pack(%key: buffer, %name: buffer, %root: buffer, %bytes: i64) -> (i64) {
+  %c0 = scalar.constant 0 : i64
+  %matched = func.call @equals(%key, %name) : (buffer, buffer) -> (i1)
+  %packed = scf.if %matched -> (i64) {
+    %source = scalar.constant 0 : i32
+    %alignment = scalar.constant 64 : i64
+    %key_extent = buffer.length %key
+    %key_length = index.cast %key_extent : offset to i64
+    %type, %actual = func.call @parameter(%source, %key, %c0, %key_length) : (i32, buffer, i64, i64) -> (buffer, i64)
+    %fits = scalar.cmpi eq, %actual, %bytes : i64
+    %condition = scalar.extui %fits : i1 to i32
+    %diagnostic = buffer.constant utf8("a transposed-convolution weight does not have the size its packer expects") : buffer
+    func.call @require(%condition, %diagnostic) : (i32, buffer)
+    %input = func.call @input(%source, %key, %c0, %key_length, %c0, %bytes, %alignment) : (i32, buffer, i64, i64, i64, i64, i64) -> (i64)
+    %stage = func.call @stage(%root, %c0) : (buffer, i64) -> (i32)
+    scf.yield %bytes : i64
+  } else {
+    scf.yield %c0 : i64
+  }
+  func.return %packed : i64
+}
 
 func.def public @prepare_weight(%key: buffer) -> (i64) {
-  %bytes = scalar.constant 0 : i64
+  // [1024, 1024, 2]
+  %up_root = buffer.constant utf8("qwen_tts_pack_tc_1024x1024x2") : buffer
+  %up_bytes = scalar.constant 8388608 : i64
+  %up0_name = buffer.constant utf8("decoder.upsample.0.0.conv.weight") : buffer
+  %up0 = func.call @pack(%key, %up0_name, %up_root, %up_bytes) : (buffer, buffer, buffer, i64) -> (i64)
+  %up1_name = buffer.constant utf8("decoder.upsample.1.0.conv.weight") : buffer
+  %up1 = func.call @pack(%key, %up1_name, %up_root, %up_bytes) : (buffer, buffer, buffer, i64) -> (i64)
+  // [1536, 768, 16]
+  %b1_root = buffer.constant utf8("qwen_tts_pack_tc_1536x768x16") : buffer
+  %b1_bytes = scalar.constant 75497472 : i64
+  %b1_name = buffer.constant utf8("decoder.decoder.1.block.1.conv.weight") : buffer
+  %b1 = func.call @pack(%key, %b1_name, %b1_root, %b1_bytes) : (buffer, buffer, buffer, i64) -> (i64)
+  // [768, 384, 10]
+  %b2_root = buffer.constant utf8("qwen_tts_pack_tc_768x384x10") : buffer
+  %b2_bytes = scalar.constant 11796480 : i64
+  %b2_name = buffer.constant utf8("decoder.decoder.2.block.1.conv.weight") : buffer
+  %b2 = func.call @pack(%key, %b2_name, %b2_root, %b2_bytes) : (buffer, buffer, buffer, i64) -> (i64)
+  // [384, 192, 8]
+  %b3_root = buffer.constant utf8("qwen_tts_pack_tc_384x192x8") : buffer
+  %b3_bytes = scalar.constant 2359296 : i64
+  %b3_name = buffer.constant utf8("decoder.decoder.3.block.1.conv.weight") : buffer
+  %b3 = func.call @pack(%key, %b3_name, %b3_root, %b3_bytes) : (buffer, buffer, buffer, i64) -> (i64)
+  // [192, 96, 6]
+  %b4_root = buffer.constant utf8("qwen_tts_pack_tc_192x96x6") : buffer
+  %b4_bytes = scalar.constant 442368 : i64
+  %b4_name = buffer.constant utf8("decoder.decoder.4.block.1.conv.weight") : buffer
+  %b4 = func.call @pack(%key, %b4_name, %b4_root, %b4_bytes) : (buffer, buffer, buffer, i64) -> (i64)
+
+  // A name matches at most once, so the sum is its packed size.
+  %up = scalar.addi %up0, %up1 : i64
+  %b12 = scalar.addi %b1, %b2 : i64
+  %b34 = scalar.addi %b3, %b4 : i64
+  %b = scalar.addi %b12, %b34 : i64
+  %bytes = scalar.addi %up, %b : i64
   func.return %bytes : i64
 }
