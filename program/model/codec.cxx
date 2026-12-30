@@ -101,10 +101,10 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN,
           iv, loom::type::indices{i2, c});
       Float4 x3 = loom::vector::load<Float4>(
           iv, loom::type::indices{i3, c});
-      acc0 = loom::vector::fmaf(w, x0, acc0);
-      acc1 = loom::vector::fmaf(w, x1, acc1);
-      acc2 = loom::vector::fmaf(w, x2, acc2);
-      acc3 = loom::vector::fmaf(w, x3, acc3);
+      acc0 = vector_fmaf(w, x0, acc0);
+      acc1 = vector_fmaf(w, x1, acc1);
+      acc2 = vector_fmaf(w, x2, acc2);
+      acc3 = vector_fmaf(w, x3, acc3);
     }
     float r0 = loom::kernel::workgroup::reduce::addf(
         loom::vector::reduce::addf(acc0, 0.0f));
@@ -283,10 +283,10 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN, int Scale>
           iv, loom::type::indices{i2, c});
       Float4 x3 = loom::vector::load<Float4>(
           iv, loom::type::indices{i3, c});
-      acc0 = loom::vector::fmaf(w, x0, acc0);
-      acc1 = loom::vector::fmaf(w, x1, acc1);
-      acc2 = loom::vector::fmaf(w, x2, acc2);
-      acc3 = loom::vector::fmaf(w, x3, acc3);
+      acc0 = vector_fmaf(w, x0, acc0);
+      acc1 = vector_fmaf(w, x1, acc1);
+      acc2 = vector_fmaf(w, x2, acc2);
+      acc3 = vector_fmaf(w, x3, acc3);
     }
     float r0 = loom::kernel::workgroup::reduce::addf(
         loom::vector::reduce::addf(acc0, 0.0f));

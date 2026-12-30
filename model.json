@@ -62,6 +62,7 @@
         }
       ],
       "libraries": [
+        "program/model/vector_math.loom",
         {
           "path": "program/model/config.cxx",
           "format": "cxx",

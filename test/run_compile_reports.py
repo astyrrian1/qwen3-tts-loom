@@ -60,10 +60,21 @@ def main():
         r"(?m)^command\.def\s+(?:public\s+)?@([A-Za-z0-9_]+)", text)))
     print(f"kernel roots: {len(roots)}, command roots: {len(command_roots)}")
 
+    linked = imp / "commands.loombc"
+    res = run([str(bin_dir / "loom-link"), "--mode=link",  # As the server.
+               str(imported["commands"]),
+               "--library=program/model/vector_math.loom",
+               *(f"--root=@{root}" for root in roots + command_roots),
+               "--to=bc", f"--output={linked}"])
+    if res.returncode != 0:
+        sys.stderr.write(res.stdout + res.stderr)
+        raise SystemExit("link failed: program/model/vector_math.loom")
+    imported["commands"] = linked
+
     jobs = []
     for root in roots:
         for target in targets:
-            tag = "gpu" if target.startswith("amdgpu") else "x86"
+            tag = target.replace(":", "_")
             jobs.append(("kernel", root, target, tag,
                          f"{root}_{tag}", "commands", None))
     control_roots = [
@@ -132,7 +143,7 @@ def main():
                 failures.append((kind, root, target, rc, log[-600:]))
                 print(f"FAIL {kind} {root} {target} rc={rc}")
                 print(log[-600:])
-    print(f"PASS {ok_count}/{len(jobs)} compile reports (both targets)")
+    print(f"PASS {ok_count}/{len(jobs)} compile reports ({', '.join(targets)})")
     if failures:
         raise SystemExit(1)
 

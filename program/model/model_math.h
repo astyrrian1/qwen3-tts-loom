@@ -80,6 +80,14 @@ constexpr loom::amdgpu::target qwen_tts_gfx11_target{.kind = "gfx11-generic"};
   return static_cast<float>(static_cast<BFloat>(value));
 }
 
+// Fused multiply-add of vectors, defined in vector_math.loom: the SDK has the
+// operation vector.fmaf, but no C++ name for it.
+LOOM_DEVICE [[loom::symbol("qwen_tts_fmaf4")]]
+Float4 vector_fmaf(Float4 a, Float4 b, Float4 c);
+
+LOOM_DEVICE [[loom::symbol("qwen_tts_fmaf8")]]
+Float8 vector_fmaf(Float8 a, Float8 b, Float8 c);
+
 [[loom::inline]] float gelu_exact(float x) {
   constexpr float kInvSqrt2 = 0.70710678118654752440f;
   float erf = loom::scalar::approximate::erff(x * kInvSqrt2);

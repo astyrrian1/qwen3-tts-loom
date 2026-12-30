@@ -74,7 +74,9 @@ tools/                           checkpoint/tokenizer verification helpers
 
 - Loom tooling from `stellarmuppet/hrx-system` `main` @ `ad1e21cf40` (C++
   frontend + command programs). On this dev host the tip tools are in
-  `/home/stella/workspace/venvs/hrx-serve/bin`.
+  `/home/stella/workspace/venvs/hrx-serve/bin`. Upstream's build of
+  `ca2bea57` compiles the port too, see the
+  [porting notes](docs/porting-notes.md#building-with-the-upstream-sdk-2026-12-30).
 - Verified Qwen3-TTS 12 Hz checkpoints at the pinned revisions (HF cache or
   `/archive` copy; never commit weights). For direct local serving place
   symlinks/copies next to `model.json` as git-ignored paths:
