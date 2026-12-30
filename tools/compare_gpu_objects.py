@@ -38,9 +38,9 @@ def main():
     parser.add_argument("new", type=pathlib.Path)
     args = parser.parse_args()
 
-    old, new = ({path.name for path in folder.glob("*_gpu.out")} for folder in (args.old, args.new))
+    old, new = ({path.name for path in folder.glob("*_amdgpu_*.out")} for folder in (args.old, args.new))
     if not old & new:
-        raise SystemExit("the two folders have no GPU object (*_gpu.out) in common")
+        raise SystemExit("the two folders have no GPU object (*_amdgpu_*.out) in common")
     for name in sorted(old ^ new):
         print(f"only in {args.old if name in old else args.new}: {name}")
 
@@ -52,7 +52,7 @@ def main():
             continue
         before, after = sections(before), sections(after)
         parts = sorted(key for key in before.keys() | after.keys() if before.get(key) != after.get(key))
-        line = f"{name.removesuffix('_gpu.out')}: {', '.join(parts) or 'only the ELF headers'}"
+        line = f"{name.removesuffix('.out')}: {', '.join(parts) or 'only the ELF headers'}"
         if ".text" in parts:
             recoded += 1
             line += f" ({len(before['.text'])} -> {len(after['.text'])} bytes of machine code)"
