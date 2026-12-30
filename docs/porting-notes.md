@@ -840,7 +840,7 @@ portability:
   - Bucket 2 GPU time dropped `1,953.1 ms -> 234.2 ms` (`8.34x`). Pass 3 vs
     Pass 2 PCM: exact length, max 1 LSB diff, `96.13 dB` (greedy) / `92.56 dB`
     (`seed=42`) SNR.
-- **Pass 4 (HEAD) — First-Chunk Latency (`kDecodeFirstFrames = 4`):**
+- **Pass 4 (`b60ce27`) — First-Chunk Latency (`kDecodeFirstFrames = 4`):**
   - `program/model/model.h`: reduced `kDecodeFirstFrames` from `8` (0.64 s) to
     `4` (0.32 s) while keeping `kDecodeChunkFrames = 16` (1.28 s) and
     `kDecodeCompactContext = 10`.
@@ -854,10 +854,10 @@ portability:
   - `medium`: TTFA p50 `492.8 -> 110.6 ms` (best `108.8 ms`, `-77.6%`), RTF p50 `0.967 -> 0.293` (best `0.291`, `3.41x RT`).
   - Normalized HAL GPU time (Pass 3 profile): `939.4 -> 287.2 ms/s_audio` (`-69.4%`, `3.27x`).
 - **Verification & compile matrix:**
-  - `test/run_loom_unit.py`: 17/17 pass on `amdgpu:gfx11-generic`
-    (`--sanitizer=access`) and 17/17 pass on `x86:avx2` (`task`).
+  - `test/run_loom_unit.py`: 22/22 pass on `amdgpu:gfx11-generic`
+    (`--sanitizer=access`) and 22/22 pass on `x86:avx2` (`task`); `test/test_weights_policy.py`: 4/4 pass.
   - `test/smoke_tts.py --preset custom-0.6b` and `test/tts_boundary.py --preset custom-0.6b`: all pass.
-  - `test/run_compile_reports.py`: 963/963 clean reports across
+  - `test/run_compile_reports.py`: 898/898 clean reports across
     `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`,
     `amdgpu:gfx90a`, and `x86:avx2` (`gfx12-generic`, `gfx942`, and `gfx90a`
     are compile-only; runtime numbers are scoped to `gfx1151`).

@@ -256,7 +256,7 @@ total.
 Measured on an AMD Ryzen AI Max+ 395 / Radeon 8060S (`gfx1151`, 40 CUs,
 ~228 GB/s LPDDR5X unified memory) running `loom-serve --device=amdgpu://0?completion_spin_ns=2000000 --pool_backing=elastic --memory_bytes=4800000000 --workers=8 --model=model.json --preset=custom-0.6b` with `test/bench_tts.py --preset custom-0.6b --cases short,medium --warm-repeats 3` (concurrency 1, native BF16 talker/predictor and native F32 speech-tokenizer decoder; baseline commit `62bf53a`):
 
-| Case | Metric | Baseline (`62bf53a`) | Pass 1 (`872ef58`) | Pass 2 (`447d7b8`) | Pass 3 (`42ea615`) | Pass 4 (HEAD) | Total gain |
+| Case | Metric | Baseline (`62bf53a`) | Pass 1 (`872ef58`) | Pass 2 (`447d7b8`) | Pass 3 (`42ea615`) | Pass 4 (`b60ce27`) | Total gain |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `short` | TTFA p50 | 523.4 ms | 330.4 ms | 239.4 ms | 194.3 ms | **110.5–122.9 ms** | **-76.5% to -78.9%** |
 | `short` | RTF p50 | 0.943–0.959 | 0.586 | 0.395 | 0.288 | **0.303** (best 0.291) | **3.2× faster (3.30× RT)** |
@@ -268,12 +268,12 @@ Normalized HAL GPU dispatch time (`--device_profiling_mode=dispatch-events --pri
 - **Pass 1 (`872ef58`):** Register-resident 256-thread (8-wave) top-K sampler with an `O(frame)` LDS repetition-penalty table (13.5× faster, bit-exact token IDs) + load-time `[Cin, Cout, K] -> [K, Cout, Cin]` F32 weight packing and 4-wave `64x32x16` (`4x4` FMA) phase-decomposed transposed convolutions (102.2× faster, 96.85–98.12 dB SNR vs baseline golden PCM).
 - **Pass 2 (`447d7b8`):** Dedicated lean `M=1` wave32 BF16 decode GEMVs (0 LDS, 0 spills, 100% occupancy) with per-wave K-step channel staggering (resolving 4,096 B power-of-2 channel/MALL bank conflicts: `po_decode` 62.6 → 21.6 µs / 193 GB/s, `pdown_decode` 58.6 → 29.0 µs / 212 GB/s), fused `QKV` and non-interleaved `GateUp+SwiGLU` decode kernels, vectorized K-staggered `BFloat8` small-M (`2 <= tokens < 16`) GEMV, and `lds_wg_barrier()` in WMMA publish.
 - **Pass 3 (`42ea615`):** Load-time `[Cout, Cin, 7] -> [7, Cout, Cin]` F32 packing for all 13 decoder `conv7` weights + 4-wave `64x32x16` dilated `conv7` + hoisted SnakeBeta (constant 6.4 KB LDS across `d=1/3/9`, 100% occupancy), 4-wave `64x32x16` pointwise `conv1 + resadd [+ SnakeBeta]`, and 4-wave coalesced LDS-staged `tts_codec_readout` (`98.7 µs/call`, 33.9× faster). Overall Bucket 2 vocoder conv time dropped 8.34× (1,953 → 234 ms across 15 chunks).
-- **Pass 4 (HEAD):** Reduced `kDecodeFirstFrames` from `8` → `4` (0.32 s first audio block, keeping 16-frame steady-state chunks and exact `kDecodeCompactContext = 10` causal history), cutting TTFA to **~110 ms** with **bit-exact** (`0` sample diffs, `inf dB` SNR) waveform continuity across the chunk-1/chunk-2 seam (`sample 7680`) and zero RTF regression.
+- **Pass 4 (`b60ce27`):** Reduced `kDecodeFirstFrames` from `8` → `4` (0.32 s first audio block, keeping 16-frame steady-state chunks and exact `kDecodeCompactContext = 10` causal history), cutting TTFA to **~110 ms** with **bit-exact** (`0` sample diffs, `inf dB` SNR) waveform continuity across the chunk-1/chunk-2 seam (`sample 7680`) and zero RTF regression.
 
 **Memory, startup, and portability notes:**
 - Load-time packing (`program/model/weights.loom`) transforms 19 F32 speech-tokenizer conv tensors in **11.1 ms** once at startup with exact byte-length `@require` checks and **zero extra resident VRAM** (`2,267,832,320` B committed for `custom-0.6b`).
-- Verification: 17/17 Loom unit tests pass on both `amdgpu:gfx11-generic` (`--sanitizer=access`) and `x86:avx2` (`task`); `smoke_tts.py` and `tts_boundary.py` pass for `custom-0.6b`; local CTC ASR round-trip check produces 0.0% WER on both greedy and seeded (`seed=42`) `short` clips (Pass 3 vs Pass 2 PCM: max 1 LSB diff, 92.6–96.1 dB SNR).
-- Compile matrix (`test/run_compile_reports.py`): **963/963** clean reports with zero warnings/errors across `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`, `amdgpu:gfx90a`, and `x86:avx2` (`gfx12-generic`, `gfx942`, and `gfx90a` are compile-verified only; runtime latency/RTF numbers above are specific to `gfx1151`).
+- Verification: 22/22 Loom unit tests pass on both `amdgpu:gfx11-generic` (`--sanitizer=access`) and `x86:avx2` (`task`) plus 4/4 `test/test_weights_policy.py` checks; `smoke_tts.py` and `tts_boundary.py` pass for `custom-0.6b`; local CTC ASR round-trip check produces 0.0% WER on both greedy and seeded (`seed=42`) `short` clips (Pass 3 vs Pass 2 PCM: max 1 LSB diff, 92.6–96.1 dB SNR).
+- Compile matrix (`test/run_compile_reports.py`): **898/898** clean reports with zero warnings/errors across `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`, `amdgpu:gfx90a`, and `x86:avx2` (`gfx12-generic`, `gfx942`, and `gfx90a` are compile-verified only; runtime latency/RTF numbers above are specific to `gfx1151`).
 
 ### CPU reference
 
