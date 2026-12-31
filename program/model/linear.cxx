@@ -734,7 +734,9 @@ static loom::kernel::configuration config_decode_gemv() {
         static_cast<unsigned>(WavesPerWg * RowsPerWave);
     constexpr unsigned kGroups =
         (static_cast<unsigned>(TotalRows) + kRowsPerWg - 1u) / kRowsPerWg;
-    constexpr unsigned kGrid = (kGroups > 1024u) ? 1024u : kGroups;
+    // With one wave per group, every row has its own group.
+    constexpr unsigned kGrid =
+        (WavesPerWg > 1 && kGroups > 1024u) ? 1024u : kGroups;
     return {{kGrid, 1u, 1u},
             {static_cast<unsigned>(WavesPerWg) * 32u, 1u, 1u}};
   }
@@ -2356,6 +2358,19 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN>
   }
 }
 
+// Sum of one weight row of 1024 columns. Each lane has eight columns of four
+// blocks and adds them in the order given.
+[[loom::inline]] float row_sum_1024(BFloat8 w0, BFloat8 w1, BFloat8 w2,
+                                    BFloat8 w3, Float8 x0, Float8 x1,
+                                    Float8 x2, Float8 x3) {
+  Float8 s = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+  s = vector_fmaf(loom::convert<Float8>(w0), x0, s);
+  s = vector_fmaf(loom::convert<Float8>(w1), x1, s);
+  s = vector_fmaf(loom::convert<Float8>(w2), x2, s);
+  s = vector_fmaf(loom::convert<Float8>(w3), x3, s);
+  return loom::kernel::subgroup::reduce::addf(loom::vector::reduce::addf(s, 0.0f));
+}
+
 // Inline-RMSNorm wave32 QKV body (1024 -> RowsPerWave=4, 2048 -> RowsPerWave=2)
 template <loom::type::size_type QRowsN, loom::type::size_type KVRowsN,
           loom::type::size_type ColsN, int RowsPerWave, int NPartials>
@@ -2393,7 +2408,71 @@ template <loom::type::size_type QRowsN, loom::type::size_type KVRowsN,
       sq_partials, sub_lane);
   Float8 zero = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
-  if constexpr (kColsV == 1024 && RowsPerWave == 4) {
+  if constexpr (kColsV == 1024 && RowsPerWave == 1) {
+    // One row per wave and one wave per group, so that no wave waits for the
+    // rows of another. Each row starts at the same block of 256 columns as with
+    // four rows per wave, which keeps the order of additions.
+    Index row = global_wave;
+    loom::assume(loom::predicate::range(row, 0, kTotal - 1));
+    Index k0 = (row / Index{4}) % Index{4};
+    Index k1 = (k0 + Index{1}) % Index{4};
+    Index k2 = (k0 + Index{2}) % Index{4};
+    Index k3 = (k0 + Index{3}) % Index{4};
+    Index c0 = k0 * Index{256} + sub_lane * Index{8};
+    Index c1 = k1 * Index{256} + sub_lane * Index{8};
+    Index c2 = k2 * Index{256} + sub_lane * Index{8};
+    Index c3 = k3 * Index{256} + sub_lane * Index{8};
+    loom::assume(loom::predicate::range(c0, 0, 1016));
+    loom::assume(loom::predicate::range(c1, 0, 1016));
+    loom::assume(loom::predicate::range(c2, 0, 1016));
+    loom::assume(loom::predicate::range(c3, 0, 1016));
+    Float8 xf0 = apply_inline_rmsnorm8(
+        loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c0}),
+        loom::vector::load<BFloat8>(lnv, loom::type::indices{c0}), inv_vec);
+    Float8 xf1 = apply_inline_rmsnorm8(
+        loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c1}),
+        loom::vector::load<BFloat8>(lnv, loom::type::indices{c1}), inv_vec);
+    Float8 xf2 = apply_inline_rmsnorm8(
+        loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c2}),
+        loom::vector::load<BFloat8>(lnv, loom::type::indices{c2}), inv_vec);
+    Float8 xf3 = apply_inline_rmsnorm8(
+        loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c3}),
+        loom::vector::load<BFloat8>(lnv, loom::type::indices{c3}), inv_vec);
+    if (row < Index{kQ}) {
+      Index r = row;
+      loom::assume(loom::predicate::range(r, 0, kQ - 1));
+      BFloat8 w0 = loom::vector::load<BFloat8>(qw, loom::type::indices{r, c0});
+      BFloat8 w1 = loom::vector::load<BFloat8>(qw, loom::type::indices{r, c1});
+      BFloat8 w2 = loom::vector::load<BFloat8>(qw, loom::type::indices{r, c2});
+      BFloat8 w3 = loom::vector::load<BFloat8>(qw, loom::type::indices{r, c3});
+      float a = row_sum_1024(w0, w1, w2, w3, xf0, xf1, xf2, xf3);
+      if (sub_lane == Index{0}) {
+        loom::view::store(static_cast<BFloat>(a), qo, Index{0}, r);
+      }
+    } else if (row < Index{kQ + kKV}) {
+      Index r = row - Index{kQ};
+      loom::assume(loom::predicate::range(r, 0, kKV - 1));
+      BFloat8 w0 = loom::vector::load<BFloat8>(kw, loom::type::indices{r, c0});
+      BFloat8 w1 = loom::vector::load<BFloat8>(kw, loom::type::indices{r, c1});
+      BFloat8 w2 = loom::vector::load<BFloat8>(kw, loom::type::indices{r, c2});
+      BFloat8 w3 = loom::vector::load<BFloat8>(kw, loom::type::indices{r, c3});
+      float a = row_sum_1024(w0, w1, w2, w3, xf0, xf1, xf2, xf3);
+      if (sub_lane == Index{0}) {
+        loom::view::store(static_cast<BFloat>(a), ko, Index{0}, r);
+      }
+    } else {
+      Index r = row - Index{kQ + kKV};
+      loom::assume(loom::predicate::range(r, 0, kKV - 1));
+      BFloat8 w0 = loom::vector::load<BFloat8>(vw, loom::type::indices{r, c0});
+      BFloat8 w1 = loom::vector::load<BFloat8>(vw, loom::type::indices{r, c1});
+      BFloat8 w2 = loom::vector::load<BFloat8>(vw, loom::type::indices{r, c2});
+      BFloat8 w3 = loom::vector::load<BFloat8>(vw, loom::type::indices{r, c3});
+      float a = row_sum_1024(w0, w1, w2, w3, xf0, xf1, xf2, xf3);
+      if (sub_lane == Index{0}) {
+        loom::view::store(static_cast<BFloat>(a), vo, Index{0}, r);
+      }
+    }
+  } else if constexpr (kColsV == 1024 && RowsPerWave == 4) {
     Index k0 = global_wave % Index{4};
     Index k1 = (k0 + Index{1}) % Index{4};
     Index k2 = (k0 + Index{2}) % Index{4};
@@ -2632,7 +2711,49 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN,
       sq_partials, sub_lane);
   Float8 zero = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
-  if constexpr (kColsV == 1024 && PairsPerWave == 2) {
+  if constexpr (kColsV == 1024 && PairsPerWave == 1) {
+    // One pair of rows per wave, in the order of additions of two pairs per
+    // wave. See linear_norm_qkv_wave32_body.
+    Index row = global_wave;
+    loom::assume(loom::predicate::range(row, 0, kRowsV - 1));
+    Index k0 = (row / Index{2}) % Index{4};
+    Index k1 = (k0 + Index{1}) % Index{4};
+    Index k2 = (k0 + Index{2}) % Index{4};
+    Index k3 = (k0 + Index{3}) % Index{4};
+    Index c0 = k0 * Index{256} + sub_lane * Index{8};
+    Index c1 = k1 * Index{256} + sub_lane * Index{8};
+    Index c2 = k2 * Index{256} + sub_lane * Index{8};
+    Index c3 = k3 * Index{256} + sub_lane * Index{8};
+    loom::assume(loom::predicate::range(c0, 0, 1016));
+    loom::assume(loom::predicate::range(c1, 0, 1016));
+    loom::assume(loom::predicate::range(c2, 0, 1016));
+    loom::assume(loom::predicate::range(c3, 0, 1016));
+    Float8 xf0 = apply_inline_rmsnorm8(
+        loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c0}),
+        loom::vector::load<BFloat8>(lnv, loom::type::indices{c0}), inv_vec);
+    Float8 xf1 = apply_inline_rmsnorm8(
+        loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c1}),
+        loom::vector::load<BFloat8>(lnv, loom::type::indices{c1}), inv_vec);
+    Float8 xf2 = apply_inline_rmsnorm8(
+        loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c2}),
+        loom::vector::load<BFloat8>(lnv, loom::type::indices{c2}), inv_vec);
+    Float8 xf3 = apply_inline_rmsnorm8(
+        loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c3}),
+        loom::vector::load<BFloat8>(lnv, loom::type::indices{c3}), inv_vec);
+    BFloat8 g0 = loom::vector::load<BFloat8>(gw, loom::type::indices{row, c0});
+    BFloat8 g1 = loom::vector::load<BFloat8>(gw, loom::type::indices{row, c1});
+    BFloat8 g2 = loom::vector::load<BFloat8>(gw, loom::type::indices{row, c2});
+    BFloat8 g3 = loom::vector::load<BFloat8>(gw, loom::type::indices{row, c3});
+    BFloat8 u0 = loom::vector::load<BFloat8>(uw, loom::type::indices{row, c0});
+    BFloat8 u1 = loom::vector::load<BFloat8>(uw, loom::type::indices{row, c1});
+    BFloat8 u2 = loom::vector::load<BFloat8>(uw, loom::type::indices{row, c2});
+    BFloat8 u3 = loom::vector::load<BFloat8>(uw, loom::type::indices{row, c3});
+    float rg = row_sum_1024(g0, g1, g2, g3, xf0, xf1, xf2, xf3);
+    float ru = row_sum_1024(u0, u1, u2, u3, xf0, xf1, xf2, xf3);
+    if (sub_lane == Index{0}) {
+      loom::view::store(swiglu_pair_epilogue(rg, ru), ov, Index{0}, row);
+    }
+  } else if constexpr (kColsV == 1024 && PairsPerWave == 2) {
     Index k0 = global_wave % Index{4};
     Index k1 = (k0 + Index{1}) % Index{4};
     Index k2 = (k0 + Index{2}) % Index{4};
