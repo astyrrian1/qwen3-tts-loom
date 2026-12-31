@@ -28,9 +28,13 @@ LIBRARIES = {
         "test/loom/test_kernels.cxx",
         "program/model/vector_math.loom",
     ],
+    "q8": [
+        "test/loom/test_q8.cxx",
+        "program/model/vector_math.loom",
+    ],
 }
 
-TESTS = [("kernels_test.loom", "kernels")]
+TESTS = [("kernels_test.loom", "kernels"), ("q8_test.loom", "q8")]
 
 
 def run(command, cwd, timeout=1800):
