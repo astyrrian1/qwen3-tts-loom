@@ -802,3 +802,31 @@ void test_smallm_bias_silu_ref(loom::type::buffer<const BFloat> input,
   linear_scalar_dynamic(Index{32}, Index{24}, Index{1}, Index{4},
                         input, weight, bias, aux, output, tokens);
 }
+
+// --- Pass 5-8 unit test wrappers: fused attn, sq_partials + inline-RMSNorm, M=2 ---
+
+[[loom::kernel(config_tts_single_wg), loom::symbol("test_init_work_pos")]]
+void test_init_work_pos(loom::type::buffer<unsigned char> work, int pos) {
+  Index lane = static_cast<Index>(loom::kernel::workitem::id.x);
+  if (lane == Index{0}) {
+    auto hdr = loom::buffer::view<16>(loom::buffer::cast<int>(work), Offset{0}, {});
+    loom::view::store(0, hdr, Index{kWorkRow0});
+    loom::view::store(1, hdr, Index{kWorkTalkerTokens});
+    loom::view::store(pos, hdr, Index{kWorkTalkerPosition});
+    loom::view::store(0, hdr, Index{kWorkFrame});
+  }
+}
+
+[[loom::kernel(config_dec_rmsnorm_m1), loom::symbol("test_rmsnorm_m1_1024_prod")]]
+void test_rmsnorm_m1_1024_prod(loom::type::buffer<const BFloat> input,
+                               loom::type::buffer<const BFloat> weight,
+                               loom::type::buffer<BFloat> output) {
+  dec_rmsnorm_m1_body<1024>(input, weight, output);
+}
+
+[[loom::kernel(config_dec_rmsnorm_m1), loom::symbol("test_rmsnorm_m1_2048_prod")]]
+void test_rmsnorm_m1_2048_prod(loom::type::buffer<const BFloat> input,
+                               loom::type::buffer<const BFloat> weight,
+                               loom::type::buffer<BFloat> output) {
+  dec_rmsnorm_m1_body<2048>(input, weight, output);
+}
