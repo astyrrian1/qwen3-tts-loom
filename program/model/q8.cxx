@@ -825,25 +825,44 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN,
           loom::view::store(swiglu_pair_epilogue(rg1, ru1), ov, Index{0}, r1);
         }
       }
-    } else {
+    } else if constexpr (kColsV == 2048) {
+      Index k0 = global_wave % Index{4};
+      Index k1 = (k0 + Index{1}) & Index{3};
+      Index k2 = (k0 + Index{2}) & Index{3};
+      Index k3 = (k0 + Index{3}) & Index{3};
+      Index c0 = k0 * Index{512} + sub_lane * Index{16};
+      Index c1 = k1 * Index{512} + sub_lane * Index{16};
+      Index c2 = k2 * Index{512} + sub_lane * Index{16};
+      Index c3 = k3 * Index{512} + sub_lane * Index{16};
+      loom::assume(loom::predicate::range(c0, 0, 2032));
+      loom::assume(loom::predicate::range(c1, 0, 2032));
+      loom::assume(loom::predicate::range(c2, 0, 2032));
+      loom::assume(loom::predicate::range(c3, 0, 2032));
+      Q8DotFloat16 xv0 = loom::convert<Q8DotFloat16>(loom::vector::load<BFloat16>(iv, loom::type::indices{Index{0}, c0})) * loom::convert<Q8DotFloat16>(loom::vector::load<BFloat16>(lnv, loom::type::indices{c0}));
+      Q8DotFloat16 xv1 = loom::convert<Q8DotFloat16>(loom::vector::load<BFloat16>(iv, loom::type::indices{Index{0}, c1})) * loom::convert<Q8DotFloat16>(loom::vector::load<BFloat16>(lnv, loom::type::indices{c1}));
+      Q8DotFloat16 xv2 = loom::convert<Q8DotFloat16>(loom::vector::load<BFloat16>(iv, loom::type::indices{Index{0}, c2})) * loom::convert<Q8DotFloat16>(loom::vector::load<BFloat16>(lnv, loom::type::indices{c2}));
+      Q8DotFloat16 xv3 = loom::convert<Q8DotFloat16>(loom::vector::load<BFloat16>(iv, loom::type::indices{Index{0}, c3})) * loom::convert<Q8DotFloat16>(loom::vector::load<BFloat16>(lnv, loom::type::indices{c3}));
+      Float8 x0l = {xv0[0], xv0[1], xv0[2], xv0[3], xv0[4], xv0[5], xv0[6], xv0[7]};
+      Float8 x0h = {xv0[8], xv0[9], xv0[10], xv0[11], xv0[12], xv0[13], xv0[14], xv0[15]};
+      Float8 x1l = {xv1[0], xv1[1], xv1[2], xv1[3], xv1[4], xv1[5], xv1[6], xv1[7]};
+      Float8 x1h = {xv1[8], xv1[9], xv1[10], xv1[11], xv1[12], xv1[13], xv1[14], xv1[15]};
+      Float8 x2l = {xv2[0], xv2[1], xv2[2], xv2[3], xv2[4], xv2[5], xv2[6], xv2[7]};
+      Float8 x2h = {xv2[8], xv2[9], xv2[10], xv2[11], xv2[12], xv2[13], xv2[14], xv2[15]};
+      Float8 x3l = {xv3[0], xv3[1], xv3[2], xv3[3], xv3[4], xv3[5], xv3[6], xv3[7]};
+      Float8 x3h = {xv3[8], xv3[9], xv3[10], xv3[11], xv3[12], xv3[13], xv3[14], xv3[15]};
+      float inv = load_inv_rms_from_partials_w32<NPartials, kColsV>(sq_partials, sub_lane);
       for (Index r = global_wave; r < Index{kRowsV}; r = r + wave_stride) {
         loom::assume(loom::predicate::range(r, 0, kRowsV - 1));
-        Float8 sg = zero, su = zero;
-        for (Index ks = Index{0}; ks < Index{kSteps}; ks = ks + Index{1}) {
-          Index step = ks + k_off;
-          if (step >= Index{kSteps}) step = step - Index{kSteps};
-          Index c = step * Index{256} + sub_lane * Index{8};
-          loom::assume(loom::predicate::range(c, 0, kColsVecMax));
-          Float8 xf = loom::convert<Float8>(
-              loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c})) *
-              loom::convert<Float8>(
-                  loom::vector::load<BFloat8>(lnv, loom::type::indices{c}));
-          sg = vector_fmaf(load_q8_dequant8<RowsN, ColsN>(gc, gs, r, c), xf, sg);
-          su = vector_fmaf(load_q8_dequant8<RowsN, ColsN>(uc, us, r, c), xf, su);
-        }
-        float inv = load_inv_rms_from_partials_w32<NPartials, kColsV>(sq_partials, sub_lane);
-        float rg = loom::kernel::subgroup::reduce::addf(loom::vector::reduce::addf(sg, 0.0f)) * inv;
-        float ru = loom::kernel::subgroup::reduce::addf(loom::vector::reduce::addf(su, 0.0f)) * inv;
+        float sg = load_q8_dot16_scaled<RowsN, ColsN>(gc, gs, r, c0, x0l, x0h) +
+                   load_q8_dot16_scaled<RowsN, ColsN>(gc, gs, r, c1, x1l, x1h) +
+                   load_q8_dot16_scaled<RowsN, ColsN>(gc, gs, r, c2, x2l, x2h) +
+                   load_q8_dot16_scaled<RowsN, ColsN>(gc, gs, r, c3, x3l, x3h);
+        float su = load_q8_dot16_scaled<RowsN, ColsN>(uc, us, r, c0, x0l, x0h) +
+                   load_q8_dot16_scaled<RowsN, ColsN>(uc, us, r, c1, x1l, x1h) +
+                   load_q8_dot16_scaled<RowsN, ColsN>(uc, us, r, c2, x2l, x2h) +
+                   load_q8_dot16_scaled<RowsN, ColsN>(uc, us, r, c3, x3l, x3h);
+        float rg = loom::kernel::subgroup::reduce::addf(sg) * inv;
+        float ru = loom::kernel::subgroup::reduce::addf(su) * inv;
         if (sub_lane == Index{0}) {
           loom::view::store(swiglu_pair_epilogue(rg, ru), ov, Index{0}, r);
         }
@@ -1208,7 +1227,7 @@ TTS_Q8_NORM_QKV_KERNEL(qwen_tts_lin_q8_pred_qkv_norm, 2048, 1024, 1024, 4, 2, 12
     loom::template_apply<sym##_impl>(input, ln_w, sq_partials, gw, uw, output);\
   }
 
-TTS_Q8_NORM_GATEUP_SWIGLU_KERNEL(qwen_tts_lin_q8_talker_gateup_swiglu_norm, 6144, 2048, 4, 2, 256)
+TTS_Q8_NORM_GATEUP_SWIGLU_KERNEL(qwen_tts_lin_q8_talker_gateup_swiglu_norm, 6144, 2048, 4, 1, 256)
 TTS_Q8_NORM_GATEUP_SWIGLU_KERNEL(qwen_tts_lin_q8_pred_gateup_swiglu_norm, 3072, 1024, 4, 1, 128)
 
 // Inline-RMSNorm PLM decode (2048 x 1024, Q8)
