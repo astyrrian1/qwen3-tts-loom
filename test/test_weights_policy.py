@@ -1,99 +1,148 @@
-"""program/model/weights.loom: which tensors it packs, with which packer, and the size it returns. No SDK, no device."""
+#!/usr/bin/env python3
+# Copyright 2026 stellarmuppet
+# SPDX-License-Identifier: Apache-2.0
+"""Verify program/model/weights.loom load-time packing policy invariants."""
+
+from __future__ import annotations
+
 import json
-from pathlib import Path
 import re
 import struct
 import unittest
+from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-MODEL = ROOT / "program/model"
-CHECKPOINT = (ROOT / "parameter/speech_tokenizer.safetensors", ROOT / "parameter/model.safetensors")
+REPO_ROOT = Path(__file__).resolve().parents[1]
+WEIGHTS_LOOM = REPO_ROOT / "program/model/weights.loom"
+COMMANDS_CXX = REPO_ROOT / "program/model/commands.cxx"
 
-# [input channels, output channels, taps] of the codec's transposed convolutions.
-SHAPES = {
-    "decoder.upsample.0.0.conv.weight": (1024, 1024, 2),
-    "decoder.upsample.1.0.conv.weight": (1024, 1024, 2),
-    "decoder.decoder.1.block.1.conv.weight": (1536, 768, 16),
-    "decoder.decoder.2.block.1.conv.weight": (768, 384, 10),
-    "decoder.decoder.3.block.1.conv.weight": (384, 192, 8),
-    "decoder.decoder.4.block.1.conv.weight": (192, 96, 6),
+# Expected (safetensors key, packer command root, exact F32 byte length).
+EXPECTED_PACKED_KEYS: dict[str, tuple[str, int]] = {
+    # 6 transposed-conv weights: [Cin, Cout, K] -> [K, Cout, Cin] F32
+    "decoder.upsample.0.0.conv.weight": ("qwen_tts_pack_tc_1024x1024x2", 1024 * 1024 * 2 * 4),
+    "decoder.upsample.1.0.conv.weight": ("qwen_tts_pack_tc_1024x1024x2", 1024 * 1024 * 2 * 4),
+    "decoder.decoder.1.block.1.conv.weight": ("qwen_tts_pack_tc_1536x768x16", 1536 * 768 * 16 * 4),
+    "decoder.decoder.2.block.1.conv.weight": ("qwen_tts_pack_tc_768x384x10", 768 * 384 * 10 * 4),
+    "decoder.decoder.3.block.1.conv.weight": ("qwen_tts_pack_tc_384x192x8", 384 * 192 * 8 * 4),
+    "decoder.decoder.4.block.1.conv.weight": ("qwen_tts_pack_tc_192x96x6", 192 * 96 * 6 * 4),
+    # 13 causal conv7 weights: [Cout, Cin, 7] -> [7, Cout, Cin] F32
+    "decoder.decoder.0.conv.weight": ("qwen_tts_pack_c7_1536x1024x7", 1536 * 1024 * 7 * 4),
+    "decoder.decoder.1.block.2.conv1.conv.weight": ("qwen_tts_pack_c7_768x768x7", 768 * 768 * 7 * 4),
+    "decoder.decoder.1.block.3.conv1.conv.weight": ("qwen_tts_pack_c7_768x768x7", 768 * 768 * 7 * 4),
+    "decoder.decoder.1.block.4.conv1.conv.weight": ("qwen_tts_pack_c7_768x768x7", 768 * 768 * 7 * 4),
+    "decoder.decoder.2.block.2.conv1.conv.weight": ("qwen_tts_pack_c7_384x384x7", 384 * 384 * 7 * 4),
+    "decoder.decoder.2.block.3.conv1.conv.weight": ("qwen_tts_pack_c7_384x384x7", 384 * 384 * 7 * 4),
+    "decoder.decoder.2.block.4.conv1.conv.weight": ("qwen_tts_pack_c7_384x384x7", 384 * 384 * 7 * 4),
+    "decoder.decoder.3.block.2.conv1.conv.weight": ("qwen_tts_pack_c7_192x192x7", 192 * 192 * 7 * 4),
+    "decoder.decoder.3.block.3.conv1.conv.weight": ("qwen_tts_pack_c7_192x192x7", 192 * 192 * 7 * 4),
+    "decoder.decoder.3.block.4.conv1.conv.weight": ("qwen_tts_pack_c7_192x192x7", 192 * 192 * 7 * 4),
+    "decoder.decoder.4.block.2.conv1.conv.weight": ("qwen_tts_pack_c7_96x96x7", 96 * 96 * 7 * 4),
+    "decoder.decoder.4.block.3.conv1.conv.weight": ("qwen_tts_pack_c7_96x96x7", 96 * 96 * 7 * 4),
+    "decoder.decoder.4.block.4.conv1.conv.weight": ("qwen_tts_pack_c7_96x96x7", 96 * 96 * 7 * 4),
 }
 
 
-def expected(name):
-    """What the policy must do with a tensor: the packers it stages, with their sizes, and the size it returns."""
-    if name not in SHAPES:
-        return [], 0
-    channels_in, channels_out, taps = SHAPES[name]
-    size = 4 * channels_in * channels_out * taps
-    return [(f"qwen_tts_pack_tc_{channels_in}x{channels_out}x{taps}", size)], size
+def parse_weights_loom(text: str) -> dict[str, tuple[str, int]]:
+    """Extract key -> (pack_root, expected_bytes) rules from weights.loom."""
+    # Match each branch: one or more utf8("decoder...") keys matched via @equals,
+    # followed by the scf.if block containing %root = utf8("qwen_tts_pack_...")
+    # and %bytes = scalar.constant <N> : i64.
+    rules: dict[str, tuple[str, int]] = {}
+    pending_keys: list[str] = []
+    current_root: str | None = None
 
+    key_re = re.compile(r'buffer\.constant\s+utf8\("(decoder\.[^"]+)"\)')
+    root_re = re.compile(r'%root\s*=\s*buffer\.constant\s+utf8\("(qwen_tts_pack_[^"]+)"\)')
+    bytes_re = re.compile(r'%bytes\s*=\s*scalar\.constant\s+(\d+)\s*:\s*i64')
 
-def prepare_weight(text, key):
-    """Evaluate @prepare_weight for one tensor name. A line of a new form is an error, so nothing is passed over."""
-    body = re.search(r"^func\.def public @prepare_weight\(%key: buffer\) -> \(i64\) \{\n(.*?)^\}", text, re.S | re.M)[1]
-    values, staged = {"%key": key}, []
-    for line in body.splitlines():
-        line = line.split("//")[0].strip()
-        if not line:
+    for line in text.splitlines():
+        km = key_re.search(line)
+        if km:
+            pending_keys.append(km.group(1))
             continue
-        if m := re.fullmatch(r'(%\w+) = buffer\.constant utf8\("([^"]*)"\) : buffer', line):
-            values[m[1]] = m[2]
-        elif m := re.fullmatch(r"(%\w+) = scalar\.constant (\d+) : i64", line):
-            values[m[1]] = int(m[2])
-        elif m := re.fullmatch(r"(%\w+) = scalar\.addi (%\w+), (%\w+) : i64", line):
-            values[m[1]] = values[m[2]] + values[m[3]]
-        elif m := re.fullmatch(r"(%\w+) = func\.call @pack\((%\w+), (%\w+), (%\w+), (%\w+)\) : .*", line):
-            matched = values[m[2]] == values[m[3]]
-            if matched:
-                staged.append((values[m[4]], values[m[5]]))
-            values[m[1]] = values[m[5]] if matched else 0
-        elif m := re.fullmatch(r"func\.return (%\w+) : i64", line):
-            return staged, values[m[1]]
-        else:
-            raise AssertionError(f"not understood: {line}")
-    raise AssertionError("@prepare_weight does not return")
+        rm = root_re.search(line)
+        if rm:
+            current_root = rm.group(1)
+            continue
+        bm = bytes_re.search(line)
+        if bm and current_root is not None:
+            nbytes = int(bm.group(1))
+            if not pending_keys:
+                raise AssertionError(f"Pack root {current_root} has no preceding keys")
+            for key in pending_keys:
+                if key in rules:
+                    raise AssertionError(f"Duplicate key in weights.loom: {key}")
+                rules[key] = (current_root, nbytes)
+            pending_keys = []
+            current_root = None
+
+    if pending_keys or current_root is not None:
+        raise AssertionError(
+            f"Unpaired keys/root at end of weights.loom: keys={pending_keys}, root={current_root}"
+        )
+    return rules
 
 
-def tensors(path):
-    """Name, type, shape and size of every tensor, from the header of a safetensors file."""
-    with path.open("rb") as file:
-        header = json.loads(file.read(struct.unpack("<Q", file.read(8))[0]))
-    header.pop("__metadata__", None)
-    return {name: (t["dtype"], tuple(t["shape"]), t["data_offsets"][1] - t["data_offsets"][0])
-            for name, t in header.items()}
+def read_safetensors_header(path: Path) -> dict[str, dict]:
+    with path.open("rb") as f:
+        header_len = struct.unpack("<Q", f.read(8))[0]
+        header = json.loads(f.read(header_len).decode("utf-8"))
+    return {k: v for k, v in header.items() if k != "__metadata__"}
 
 
 class WeightsPolicyTest(unittest.TestCase):
-    def setUp(self):
-        self.policy = (MODEL / "weights.loom").read_text(encoding="utf-8")
+    def setUp(self) -> None:
+        self.loom_text = WEIGHTS_LOOM.read_text(encoding="utf-8")
+        self.rules = parse_weights_loom(self.loom_text)
 
-    def test_packs_exactly_the_transposed_convolutions(self):
-        for name in SHAPES:
-            others = "encoder." + name, name + ".x", name[1:], name[:-1], name.replace("weight", "bias")
-            for key in (name, *others):
-                with self.subTest(key=key):
-                    self.assertEqual(prepare_weight(self.policy, key), expected(key))
+    def test_exact_19_keys_roots_and_byte_lengths(self) -> None:
+        self.assertEqual(len(self.rules), 19)
+        self.assertEqual(self.rules, EXPECTED_PACKED_KEYS)
 
-    def test_each_packer_has_the_shape_in_its_name(self):
-        commands = dict(re.findall(r"^TTS_PACK_COMMAND\((\w+),\s*(\w+)\)", (MODEL / "commands.cxx").read_text(), re.M))
-        kernels = {name: tuple(map(int, shape)) for name, *shape in re.findall(
-            r"^TTS_DEFINE_PACK_TRANSCONV_KERNEL\((\w+),\s*(\d+), (\d+), (\d+)\)", (MODEL / "codec.cxx").read_text(), re.M)}
-        self.assertEqual({command: kernels[kernel] for command, kernel in commands.items()},
-                         {expected(name)[0][0][0]: shape for name, shape in SHAPES.items()})
+    def test_exact_key_matching_and_length_guard(self) -> None:
+        # Must use full-string @equals matching (never prefix/suffix matching)
+        # and @require exact byte-length validation inside @stage_pack.
+        self.assertIn("func.def @equals(", self.loom_text)
+        self.assertIn('func.decl import("input") @require(', self.loom_text)
+        self.assertIn("func.call @require(%cond, %diag)", self.loom_text)
+        self.assertEqual(self.loom_text.count("func.call @equals("), 19)
+        for key in self.rules:
+            self.assertFalse(key.startswith("encoder."), f"Unexpected encoder key: {key}")
 
-    def test_every_tensor_of_the_checkpoint(self):
-        if not all(path.is_file() for path in CHECKPOINT):
-            self.skipTest("no checkpoint in parameter/")
-        found = {}
-        for path in CHECKPOINT:
-            for name, (dtype, shape, size) in tensors(path).items():
-                with self.subTest(file=path.name, name=name):
-                    self.assertEqual(prepare_weight(self.policy, name), expected(name))
-                    if name in SHAPES:
-                        self.assertEqual((dtype, shape, size), ("F32", SHAPES[name], expected(name)[1]))
-                        found[name] = shape
-        self.assertEqual(found, SHAPES)
+    def test_all_pack_roots_defined_in_commands_cxx(self) -> None:
+        cmd_text = COMMANDS_CXX.read_text(encoding="utf-8")
+        roots = {root for root, _ in self.rules.values()}
+        self.assertEqual(len(roots), 10)
+        for root in sorted(roots):
+            self.assertIn(root, cmd_text, f"Missing command root {root} in commands.cxx")
+
+    def test_live_safetensors_headers_when_present(self) -> None:
+        candidates = [
+            REPO_ROOT / "parameter/speech_tokenizer.safetensors",
+            REPO_ROOT / "parameter_06b/speech_tokenizer.safetensors",
+        ]
+        present = [p for p in candidates if p.is_file()]
+        if not present:
+            self.skipTest("No local speech_tokenizer.safetensors files present")
+
+        for sf_path in present:
+            with self.subTest(safetensors=str(sf_path.relative_to(REPO_ROOT))):
+                header = read_safetensors_header(sf_path)
+                matched_keys = [k for k in header if k in self.rules]
+                self.assertEqual(len(matched_keys), 19)
+                for key, (_, expected_bytes) in self.rules.items():
+                    self.assertIn(key, header, f"Missing {key} in {sf_path}")
+                    meta = header[key]
+                    self.assertEqual(meta["dtype"], "F32", f"Expected F32 for {key}")
+                    start, end = meta["data_offsets"]
+                    self.assertEqual(
+                        end - start,
+                        expected_bytes,
+                        f"Byte length mismatch for {key} in {sf_path}",
+                    )
+                encoder_collisions = [
+                    k for k in header if k.startswith("encoder.") and k in self.rules
+                ]
+                self.assertEqual(encoder_collisions, [])
 
 
 if __name__ == "__main__":

@@ -150,7 +150,7 @@ def raw_request(url, payload, timeout=900):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:18080")
-    parser.add_argument("--preset", choices=["custom", "voicedesign", "base"],
+    parser.add_argument("--preset", choices=["custom", "custom-0.6b", "voicedesign", "base"],
                         default="custom")
     parser.add_argument("--cases", default="short,medium,long")
     parser.add_argument("--manifest", default=str(ROOT / "test" / "tts_cases.json"))
@@ -182,7 +182,9 @@ def main():
     for name in selected:
         if name in DEFAULT_CASES:
             case = dict(DEFAULT_CASES[name])
-            if args.preset != "custom":
+            if args.preset == "custom-0.6b":
+                case["preset"] = "custom-0.6b"
+            elif args.preset != "custom":
                 case = dict(case)
                 if args.preset == "voicedesign":
                     case["preset"] = "voicedesign"

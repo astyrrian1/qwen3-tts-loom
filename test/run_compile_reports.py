@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Compile report sweep for Qwen3-TTS kernels + control roots (both targets)."""
+"""Compile report sweep for Qwen3-TTS kernels, control roots (m0/m1), and command links."""
 
 import argparse
 import concurrent.futures
-import json
 import pathlib
 import re
 import subprocess
@@ -56,13 +55,15 @@ def main():
 
     text = imported["commands"].read_text()
     roots = sorted(set(re.findall(r"(?m)^kernel\.def @([A-Za-z0-9_]+)", text)))
-    print(f"kernel roots: {len(roots)}")
+    command_roots = sorted(set(re.findall(
+        r"(?m)^command\.def\s+(?:public\s+)?@([A-Za-z0-9_]+)", text)))
+    print(f"kernel roots: {len(roots)}, command roots: {len(command_roots)}")
 
     linked = imp / "commands.loombc"
     res = run([str(bin_dir / "loom-link"), "--mode=link",  # As the server.
                str(imported["commands"]),
                "--library=program/model/vector_math.loom",
-               *(f"--root=@{root}" for root in roots),
+               *(f"--root=@{root}" for root in roots + command_roots),
                "--to=bc", f"--output={linked}"])
     if res.returncode != 0:
         sys.stderr.write(res.stdout + res.stderr)
@@ -74,7 +75,7 @@ def main():
         for target in targets:
             tag = "gpu" if target.startswith("amdgpu") else target.split(":")[-1]
             jobs.append(("kernel", root, target, tag,
-                         f"{root}_{tag}", "commands"))
+                         f"{root}_{tag}", "commands", None))
     control_roots = [
         ("speech_prepare_v2", "prepare"),
         ("speech_prepare_voice_v2", "control"),
@@ -85,30 +86,45 @@ def main():
         ("speech_complete_v2", "control"),
     ]
     if not args.skip_control:
-        for root, src in control_roots:
-            jobs.append(("control", root, "vm:core", "core", root, src))
+        for model_size in (0, 1):
+            tag = f"core_m{model_size}"
+            for root, src in control_roots:
+                jobs.append(("control", root, "vm:core", tag,
+                             f"{root}_m{model_size}", src, model_size))
+        for root in command_roots:
+            jobs.append(("command", root, "link", "link", root, "commands", None))
 
     def execute(job):
-        kind, root, target, tag, stem, src_name = job
+        kind, root, target, tag, stem, src_name, model_size = job
+        src = imported[src_name]
         if kind == "kernel":
-            src = imported[src_name]
             extra = []
             if target.startswith("amdgpu"):
                 extra = ["--format=amdgpu-hsaco"]
             report = out / f"{stem}.json"
             artifact = out / f"{stem}.out"
-        else:
-            src = imported[src_name]
+            cmd = [str(bin_dir / "loom-compile"), str(src),
+                   f"--target={target}", f"--root=@{root}",
+                   f"--output={artifact}", "--compile-report=summary",
+                   f"--compile-report-output={report}", *extra]
+        elif kind == "control":
             extra = ["--config=tts.variant_type=0",
-                     "--config=tts.model_size=0"]
+                     f"--config=tts.model_size={model_size}"]
             report = out / "control" / f"{stem}.json"
             artifact = out / "control" / f"{stem}.out"
             report.parent.mkdir(parents=True, exist_ok=True)
+            cmd = [str(bin_dir / "loom-compile"), str(src),
+                   f"--target={target}", f"--root=@{root}",
+                   f"--output={artifact}", "--compile-report=summary",
+                   f"--compile-report-output={report}", *extra]
+        else:
+            report = out / "command" / f"{stem}.log"
+            artifact = out / "command" / f"{stem}.loombc"
+            report.parent.mkdir(parents=True, exist_ok=True)
+            cmd = [str(bin_dir / "loom-link"), str(src),
+                   "--mode=link", f"--root=@{root}",
+                   "--to=bc", f"--output={artifact}"]
         err_path = report.with_suffix(".err")
-        cmd = [str(bin_dir / "loom-compile"), str(src),
-               f"--target={target}", f"--root=@{root}",
-               f"--output={artifact}", "--compile-report=summary",
-               f"--compile-report-output={report}", *extra]
         res = run(cmd)
         err_path.write_text(res.stdout + res.stderr)
         ok = (res.returncode == 0 and
