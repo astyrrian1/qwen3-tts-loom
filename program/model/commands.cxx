@@ -6,10 +6,11 @@
 // All dynamic request extents live in the 16-word work header.
 
 #include "talker.cxx"
+// Early: the importer wants the layouts in q8.cxx among its first 65,535 values.
+#include "q8.cxx"
 #include "prefill.cxx"
 #include "codec.cxx"
 #include "base.cxx"
-#include "q8.cxx"
 
 #include <loomcxx/command.h>
 
