@@ -27,9 +27,16 @@ before and against the run after. A difference counts only if it is larger than 
 Shares from a profile of `5019ef5` with the 1.7B model, a preset voice and a text of 284 frames: 30.70 ms of GPU time
 per frame of 80 ms.
 
+What the changes gave in the whole model, three pairs of runs each, against the version before. In brackets the 99 %
+interval. Checked only with the preset `custom`.
+
+| Change | Time per frame | First audio | Samples that differ |
+|---|---|---|---|
+| `849f876`, one wave per weight row: predictor `gate`/`up` and `q`/`k`/`v`, talker `o` and `down` | 30.94 to 29.41 ms, -4.8 % (-7.0 to -2.5) | No clear difference | 0 of 1,351,680 in seven texts |
+
 | Our kernels | ms per frame | Compared with | Result |
 |---|---|---|---|
-| Talker, one token: `gate`/`up`, `q`/`k`/`v` | 8.85 | Generator, `mv_rows.py`: one wave per weight row | **Open**, to be repeated on a quiet machine. `gate`/`up` -4.7 and -3.2 %, but our own runs differ by up to 4.7 %. `q`/`k`/`v` -14.3 and -7.4 %, with a spread of up to 9.4 %. Same bits |
+| Talker, one token: `gate`/`up`, `q`/`k`/`v` | 8.85 | Generator, `mv_rows.py`: one wave per weight row | **Nothing to gain.** In a profile of `849f876` they read 211 GB/s. At the 227 GB/s we measured as the limit they would take 0.62 ms less per frame. Launched alone, `gate`/`up` took -4.7 and -3.2 % and `q`/`k`/`v` -14.3 and -7.4 %, but our own runs differ by up to 4.7 and 9.4 % |
 | Talker, one token: `o`, `down` | 4.61 | Same | **Taken over** in `1f9fb54`, in our order of additions, and each wave requests several blocks of its row at once. `o` -9.2 and -9.6 %, `down` -9.4 and -8.2 %. Same bits |
 | Predictor, one token: `gate`/`up`, `q`/`k`/`v` | 7.68 | Same | **Taken over** in `d0396bf`, in our order of additions. `gate`/`up` -14.0 and -12.8 %, `q`/`k`/`v` -18.0 and -15.8 %. Same bits |
 | Same | | MiniCPM-V port, `@g_mv_f16_k1024_r1` and `@g_mv_f16_k1024_swiglu_r1`: 32 columns at a time | **Slower** than the form above at `gate`/`up`, only -5.9 and -5.0 %. No difference from it at `q`/`k`/`v`, -19.4 and -15.2 % |
