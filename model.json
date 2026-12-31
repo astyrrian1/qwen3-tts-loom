@@ -54,7 +54,8 @@
           "data": [
             "program/service/speech/service.h",
             "program/model/model.h",
-            "program/model/weights.loom"
+            "program/model/weights.loom",
+            "program/model/weights_q4.loom"
           ]
         },
         {
@@ -87,6 +88,54 @@
             "program/model/model.h",
             "program/model/base.cxx",
             "program/model/commands_06b.cxx"
+          ]
+        }
+      ]
+    },
+    "source_q4": {
+      "directory": "program/model",
+      "inputs": [
+        {
+          "path": "program/service/speech/prepare.cxx",
+          "format": "cxx",
+          "data": [
+            "program/service/speech/service.h",
+            "program/model/model.h",
+            "program/model/weights.loom",
+            "program/model/weights_q4.loom"
+          ]
+        },
+        {
+          "path": "program/service/speech/control.cxx",
+          "format": "cxx",
+          "data": [
+            "program/service/speech/service.h",
+            "program/model/model.h"
+          ]
+        }
+      ],
+      "libraries": [
+        "program/model/vector_math.loom",
+        {
+          "path": "program/model/config.cxx",
+          "format": "cxx",
+          "data": [
+            "program/model/model.h"
+          ]
+        },
+        {
+          "path": "program/model/commands_q4.cxx",
+          "format": "cxx",
+          "data": [
+            "program/model/talker.cxx",
+            "program/model/prefill.cxx",
+            "program/model/linear.cxx",
+            "program/model/model_math.h",
+            "program/model/model.h",
+            "program/model/base.cxx",
+            "program/model/commands_06b.cxx",
+            "program/model/q4.cxx",
+            "program/model/codec.cxx"
           ]
         }
       ]
@@ -808,6 +857,168 @@
           }
         }
       }
+    },
+    "base-q4": {
+      "description": "Qwen3-TTS-12Hz-1.7B-Base with opt-in load-time planar Q4_1-32 Talker 28L linear weights (Predictor 5L + codec_head Q8-32, F32 vocoder, BF16 embeddings/norms untouched).",
+      "services": {
+        "speech": {
+          "programs": [
+            "source_q4"
+          ],
+          "config": {
+            "tts.variant_type": 2,
+            "tts.model_size": 0,
+            "tts.weight_quant": 2
+          },
+          "parameters": {
+            "model": {
+              "files": [
+                {
+                  "path": "parameter/model.safetensors",
+                  "origin": "@checkpoint_base/model.safetensors",
+                  "format": "safetensors"
+                },
+                {
+                  "path": "parameter/speech_tokenizer.safetensors",
+                  "origin": "@checkpoint_base/speech_tokenizer/model.safetensors",
+                  "format": "safetensors"
+                }
+              ]
+            }
+          },
+          "tokenizers": {
+            "text": {
+              "path": "tokenizer.json",
+              "origin": {
+                "kind": "hf",
+                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
+                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
+                "path": "tokenizer.json"
+              },
+              "format": "huggingface-json"
+            }
+          },
+          "voices": {
+            "reference": {
+              "file": {
+                "path": "voice/base/reference.wav"
+              },
+              "content_type": "audio/wav"
+            }
+          }
+        }
+      }
+    },
+    "custom-q4": {
+      "description": "Qwen3-TTS-12Hz-1.7B-CustomVoice with opt-in load-time planar Q4_1-32 Talker 28L linear weights (Predictor 5L + codec_head Q8-32, F32 vocoder, BF16 embeddings/norms untouched).",
+      "services": {
+        "speech": {
+          "programs": [
+            "source_q4"
+          ],
+          "config": {
+            "tts.variant_type": 0,
+            "tts.model_size": 0,
+            "tts.weight_quant": 2
+          },
+          "parameters": {
+            "model": {
+              "files": [
+                {
+                  "path": "parameter/model.safetensors",
+                  "origin": "@checkpoint_custom/model.safetensors",
+                  "format": "safetensors"
+                },
+                {
+                  "path": "parameter/speech_tokenizer.safetensors",
+                  "origin": "@checkpoint_custom/speech_tokenizer/model.safetensors",
+                  "format": "safetensors"
+                }
+              ]
+            }
+          },
+          "tokenizers": {
+            "text": {
+              "path": "tokenizer.json",
+              "origin": {
+                "kind": "hf",
+                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
+                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
+                "path": "tokenizer.json"
+              },
+              "format": "huggingface-json"
+            }
+          },
+          "voices": {
+            "serena": {
+              "file": {
+                "path": "voice/custom/serena.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "vivian": {
+              "file": {
+                "path": "voice/custom/vivian.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "uncle_fu": {
+              "file": {
+                "path": "voice/custom/uncle_fu.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "ryan": {
+              "file": {
+                "path": "voice/custom/ryan.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "aiden": {
+              "file": {
+                "path": "voice/custom/aiden.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "ono_anna": {
+              "file": {
+                "path": "voice/custom/ono_anna.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "sohee": {
+              "file": {
+                "path": "voice/custom/sohee.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "eric": {
+              "file": {
+                "path": "voice/custom/eric.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "dylan": {
+              "file": {
+                "path": "voice/custom/dylan.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "vivian-zh": {
+              "file": {
+                "path": "voice/custom/vivian-zh.wav"
+              },
+              "content_type": "audio/wav"
+            },
+            "ryan-zh": {
+              "file": {
+                "path": "voice/custom/ryan-zh.wav"
+              },
+              "content_type": "audio/wav"
+            }
+          }
+        }
+      }
     }
   },
   "presets": {
@@ -994,6 +1205,47 @@
       },
       "workload": {
         "description": "English companion-style utterance cloned from the registered Base reference recording (x-vector mode; ABI 2 upload carries audio only)."
+      }
+    },
+    "base-q4": {
+      "service": "speech",
+      "variant": "base-q4",
+      "programs": "source_q4",
+      "execution": {
+        "pending_requests": 4
+      },
+      "memory": {
+        "weights_bytes": 2490732676,
+        "workload": "Load-time planar Q4_1-32 Talker 28L linear weights, Q8-32 Code Predictor 5L + codec_head, BF16 embeddings/norms/speaker-encoder, and F32 speech-tokenizer parameters; request rows, KV caches, decode workspace, and upload scratch excluded."
+      },
+      "request": {
+        "input": "Yeah, sure, that'll definitely work.",
+        "voice": "reference",
+        "response_format": "pcm"
+      },
+      "workload": {
+        "description": "English companion-style utterance cloned from the registered Base reference recording (x-vector mode; ABI 2 upload carries audio only)."
+      }
+    },
+    "custom-q4": {
+      "service": "speech",
+      "variant": "custom-q4",
+      "programs": "source_q4",
+      "execution": {
+        "pending_requests": 4
+      },
+      "memory": {
+        "weights_bytes": 2466730500,
+        "workload": "Load-time planar Q4_1-32 Talker 28L linear weights, Q8-32 Code Predictor 5L + codec_head, BF16 embeddings/norms, and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
+      },
+      "request": {
+        "input": "Yeah, sure, that'll definitely work.",
+        "voice": "ryan",
+        "instructions": "Dry, sarcastic and a little smug.",
+        "response_format": "pcm"
+      },
+      "workload": {
+        "description": "English companion-style utterance with a stock CustomVoice timbre and style instruction."
       }
     }
   }
