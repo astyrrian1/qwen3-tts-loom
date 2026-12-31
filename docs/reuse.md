@@ -27,12 +27,13 @@ before and against the run after. A difference counts only if it is larger than 
 Shares from a profile of `5019ef5` with the 1.7B model, a preset voice and a text of 284 frames: 30.70 ms of GPU time
 per frame of 80 ms.
 
-What the changes gave in the whole model, three pairs of runs each, against the version before. In brackets the 99 %
-interval. Checked only with the preset `custom`.
+What the changes gave in the whole model, three pairs of runs each, against the version before. In brackets the
+interval, 99 % in the first row and 95 % in the second. Checked only with the preset `custom`.
 
 | Change | Time per frame | First audio | Samples that differ |
 |---|---|---|---|
 | `849f876`, one wave per weight row: predictor `gate`/`up` and `q`/`k`/`v`, talker `o` and `down` | 30.94 to 29.41 ms, -4.8 % (-7.0 to -2.5) | No clear difference | 0 of 1,351,680 in seven texts |
+| `8024d1f`, prefill products from 33 tokens on through workgroup memory | 29.20 to 29.27 ms, no clear difference | Long text 180.5 to 138.0 ms, -23.6 %. Medium and short -1.6 % each, which three pairs do not resolve. All three together -10.8 % (-12.5 to -9.1) | 0 of 1,351,680 in seven texts |
 
 | Our kernels | ms per frame | Compared with | Result |
 |---|---|---|---|
@@ -51,7 +52,7 @@ interval. Checked only with the preset `custom`.
 | Same | | Library `convolution_matrix.loom` | **Does not fit**, shape: 3 x 3 kernels |
 | Same | | Pocket TTS, convolutions | **Does not fit**, format: BF16 weights, ours are F32 |
 | Same | | Kokoro, `linear_conv.cxx` | **Does not fit**, format: channels first, ours has time first |
-| Prefill, products from 16 tokens on | 0.39, 110 ms per request | Library `linear_tiled.loom`; MiniCPM-V port, `@g_gemm_f16_store` | **Open**, and the most important one for the time to first audio. Both copy 64 x 64 values of input and weights into workgroup memory before they multiply. Format and shape fit. Not timed yet |
+| Prefill, products from 16 tokens on | 0.39, 110 ms per request | Library `linear_tiled.loom`; MiniCPM-V port, `@g_gemm_f16_store` | **Taken over** in `8024d1f` for 33 tokens or more, in our order of additions: 16 x 64 weights at a time go through workgroup memory. One launch with 39 and 103 tokens: `gate`/`up` -28 to -50 %, `down` -67 to -81 %, `q`, `k`, `v` and `o` -30 to -46 %. With fewer tokens it is **slower**, at `gate`/`up` +4 to +6 % with 23 and +10 to +12 % with 16, so our old form stays there. Same bits. In the long text these products now take 70 instead of 110 ms per request |
 
 ## Groups with less than 1 % of a frame
 
