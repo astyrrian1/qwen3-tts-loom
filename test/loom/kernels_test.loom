@@ -331,6 +331,68 @@ check.case public @sampler_predictor_topk {
   check.return
 }
 
+// Equal scores have no span and overfill the list: the search takes over.
+check.case public @sampler_predictor_all_equal {
+  %logits = check.generate.fill value(1.0) : tensor<2048xbf16>
+  %hist = check.generate.fill value(0) : tensor<512xi32>
+  %codes_ref = check.generate.fill value(0) : tensor<8192xi32>
+  %codes_prod = check.generate.fill value(0) : tensor<8192xi32>
+  %out_dummy = check.generate.fill value(0) : tensor<1xi32>
+  %frame = check.literal value(9) : i32
+  %greedy = check.literal value(0) : i32
+  %seed_lo = check.literal value(42) : i32
+  %seed_hi = check.literal value(0) : i32
+  %curr = check.literal value(0) : i32
+  %slot = check.literal value(11) : i32
+  kernel.launch @test_sample_pred_ref[](%hist, %codes_ref, %logits, %out_dummy, %frame, %greedy, %seed_lo, %seed_hi, %curr, %slot) : [](tensor<512xi32>, tensor<8192xi32>, tensor<2048xbf16>, tensor<1xi32>, i32, i32, i32, i32, i32, i32)
+  kernel.launch @test_sample_pred_prod[](%hist, %codes_prod, %logits, %out_dummy, %frame, %greedy, %seed_lo, %seed_hi, %curr, %slot) : [](tensor<512xi32>, tensor<8192xi32>, tensor<2048xbf16>, tensor<1xi32>, i32, i32, i32, i32, i32, i32)
+  check.expect.equal actual(%codes_prod) expected(%codes_ref) : tensor<8192xi32>
+  check.return
+}
+
+// A span around the smallest numbers has no finite factor for the bins.
+check.case public @sampler_predictor_smallest {
+  %seed = check.literal value(13) : i64
+  %logits = check.generate.random.uniform seed(%seed) range(0.0 to 1.0e-38) : tensor<2048xbf16>
+  %hist = check.generate.fill value(0) : tensor<512xi32>
+  %codes_ref = check.generate.fill value(0) : tensor<8192xi32>
+  %codes_prod = check.generate.fill value(0) : tensor<8192xi32>
+  %out_dummy = check.generate.fill value(0) : tensor<1xi32>
+  %frame = check.literal value(9) : i32
+  %greedy = check.literal value(0) : i32
+  %seed_lo = check.literal value(42) : i32
+  %seed_hi = check.literal value(0) : i32
+  %curr = check.literal value(0) : i32
+  %slot = check.literal value(11) : i32
+  kernel.launch @test_sample_pred_ref[](%hist, %codes_ref, %logits, %out_dummy, %frame, %greedy, %seed_lo, %seed_hi, %curr, %slot) : [](tensor<512xi32>, tensor<8192xi32>, tensor<2048xbf16>, tensor<1xi32>, i32, i32, i32, i32, i32, i32)
+  kernel.launch @test_sample_pred_prod[](%hist, %codes_prod, %logits, %out_dummy, %frame, %greedy, %seed_lo, %seed_hi, %curr, %slot) : [](tensor<512xi32>, tensor<8192xi32>, tensor<2048xbf16>, tensor<1xi32>, i32, i32, i32, i32, i32, i32)
+  check.expect.equal actual(%codes_prod) expected(%codes_ref) : tensor<8192xi32>
+  check.return
+}
+
+// The last frame, with tokens in all of the history before it.
+check.case public @sampler_talker_long_history {
+  %seed_l = check.literal value(14) : i64
+  %seed_h = check.literal value(15) : i64
+  %logits = check.generate.random.uniform seed(%seed_l) range(-0.01 to 0.01) : tensor<3072xbf16>
+  %hist_ref = check.generate.random.uniform seed(%seed_h) range(0 to 2047) : tensor<512xi32>
+  %hist_prod = check.generate.random.uniform seed(%seed_h) range(0 to 2047) : tensor<512xi32>
+  %codes = check.generate.fill value(0) : tensor<8192xi32>
+  %out_ref = check.generate.fill value(0) : tensor<1xi32>
+  %out_prod = check.generate.fill value(0) : tensor<1xi32>
+  %frame = check.literal value(511) : i32
+  %greedy = check.literal value(0) : i32
+  %seed_lo = check.literal value(42) : i32
+  %seed_hi = check.literal value(0) : i32
+  %curr = check.literal value(1550) : i32
+  %arg = check.literal value(1) : i32
+  kernel.launch @test_sample_talker_ref[](%hist_ref, %codes, %logits, %out_ref, %frame, %greedy, %seed_lo, %seed_hi, %curr, %arg) : [](tensor<512xi32>, tensor<8192xi32>, tensor<3072xbf16>, tensor<1xi32>, i32, i32, i32, i32, i32, i32)
+  kernel.launch @test_sample_talker_prod[](%hist_prod, %codes, %logits, %out_prod, %frame, %greedy, %seed_lo, %seed_hi, %curr, %arg) : [](tensor<512xi32>, tensor<8192xi32>, tensor<3072xbf16>, tensor<1xi32>, i32, i32, i32, i32, i32, i32)
+  check.expect.equal actual(%out_prod) expected(%out_ref) : tensor<1xi32>
+  check.expect.equal actual(%hist_prod) expected(%hist_ref) : tensor<512xi32>
+  check.return
+}
+
 check.case public @gemv_decode_po_pdown_plm {
   %t1 = check.literal value(1) : index
   %c1024 = check.literal value(1024) : index

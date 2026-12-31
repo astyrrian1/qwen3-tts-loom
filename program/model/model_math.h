@@ -8,6 +8,7 @@
 
 #include "model.h"
 
+#include <loomcxx/atomic.h>
 #include <loomcxx/buffer.h>
 #include <loomcxx/fragment.h>
 #include <loomcxx/index.h>
@@ -25,7 +26,9 @@ using BFloat = std::bfloat16_t;
 using Half = std::float16_t;
 using Int8x8 = signed char __attribute__((ext_vector_type(8)));
 using Int8x16 = signed char __attribute__((ext_vector_type(16)));
+using Float2 = float __attribute__((ext_vector_type(2)));
 using Float4 = float __attribute__((ext_vector_type(4)));
+using Int4 = int __attribute__((ext_vector_type(4)));
 using Float8 = float __attribute__((ext_vector_type(8)));
 using BFloat4 = std::bfloat16_t __attribute__((ext_vector_type(4)));
 using BFloat8 = std::bfloat16_t __attribute__((ext_vector_type(8)));
