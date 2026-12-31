@@ -275,6 +275,27 @@ Normalized HAL GPU dispatch time (`--device_profiling_mode=dispatch-events --pri
 - Verification: 22/22 Loom unit tests pass on both `amdgpu:gfx11-generic` (`--sanitizer=access`) and `x86:avx2` (`task`) plus 4/4 `test/test_weights_policy.py` checks; `smoke_tts.py` and `tts_boundary.py` pass for `custom-0.6b`; local CTC ASR round-trip check produces 0.0% WER on both greedy and seeded (`seed=42`) `short` clips (Pass 3 vs Pass 2 PCM: max 1 LSB diff, 92.6–96.1 dB SNR).
 - Compile matrix (`test/run_compile_reports.py`): **898/898** clean reports with zero warnings/errors across `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`, `amdgpu:gfx90a`, and `x86:avx2` (`gfx12-generic`, `gfx942`, and `gfx90a` are compile-verified only; runtime latency/RTF numbers above are specific to `gfx1151`).
 
+### Strix Halo (`gfx1151`) `custom` (1.7B, BF16)
+
+**One frame, 80 ms of audio, takes about 30.5 ms.** The first audio comes after 118 to 179 ms.
+
+| Case | Time per frame (ms) | First audio (ms) | RTF |
+| --- | ---: | ---: | ---: |
+| `short` | 30.4 | 118 | 0.390 |
+| `medium` | 30.4 | 123 | 0.388 |
+| `long` | 30.6 | 179 | 0.387 |
+
+Median of three runs with seed 0, one request at a time, measured on 31 December 2026 with `hrx-loom 0.3.1.dev0` on the machine above. The version before it ran in turn. The memory pool peaked at 4.62 GiB.
+
+Two kernel changes led here. Each was timed against the version before it, and each left the PCM of seven texts unchanged:
+
+| Change | Time per frame (ms) | Change (95 % interval) |
+| --- | ---: | ---: |
+| One-token attention loads eight KV rows at once | 31.81 → 31.40 | -1.36 % (-1.93 to -0.79) |
+| Sampler finds the top 50 scores by counting | 30.91 → 30.50 | -1.34 % (-2.36 to -0.31) |
+
+Between the two, a fix of the BF16 prefill changed the audio of some prompts with more than 32 tokens. The sampler was timed against that fixed version. The other presets were not timed with these changes.
+
 ### CPU reference
 
 CPU serving uses
