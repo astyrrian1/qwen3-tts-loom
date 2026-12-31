@@ -414,145 +414,6 @@ template <int MTiles>
   }
 }
 
-// Vectorized BFloat8 small-M (2 <= tokens < 16) wave32 GEMV for gfx11.
-// Reuses each weight BFloat8 load across 2 (tokens == 2 fast path, e.g.
-// predictor step 0) or up to 4 tokens per pass with pure wave-local
-// subgroup::reduce::addf (zero LDS, zero barriers).
-[[loom::inline]] void linear_vec_smallm_dynamic(
-    Index rows, Index cols, Index has_bias, Index epilogue,
-    loom::type::buffer<const BFloat> input,
-    loom::type::buffer<const BFloat> weight,
-    loom::type::buffer<const BFloat> bias,
-    loom::type::buffer<const BFloat> aux,
-    loom::type::buffer<BFloat> output, Index tokens) {
-  loom::assume(loom::predicate::range(rows, 1, 1048576));
-  loom::assume(loom::predicate::range(cols, 8, 1048576));
-  loom::assume(loom::predicate::multiple_of(cols, 8));
-  loom::assume(loom::predicate::range(tokens, 1, 15));
-  auto iv = loom::buffer::view<loom::type::dynamic, loom::type::dynamic>(
-      input, loom::type::indices{tokens, cols});
-  auto wv = loom::buffer::view<loom::type::dynamic, loom::type::dynamic>(
-      weight, loom::type::indices{rows, cols});
-  auto ov = loom::buffer::view<loom::type::dynamic, loom::type::dynamic>(
-      output, loom::type::indices{tokens, rows});
-  auto bv = loom::buffer::view<loom::type::dynamic>(
-      loom::buffer::cast<const BFloat>(bias), loom::type::indices{rows});
-  auto rv = loom::buffer::view<loom::type::dynamic, loom::type::dynamic>(
-      loom::buffer::cast<const BFloat>(aux),
-      loom::type::indices{tokens, rows});
-  auto pv = loom::buffer::view<kTokensPerChunk, loom::type::dynamic>(
-      loom::buffer::cast<const BFloat>(aux), loom::type::indices{rows});
-  Index sub_lane = static_cast<Index>(loom::kernel::subgroup::lane_id());
-  Index wid = static_cast<Index>(loom::kernel::subgroup::id());
-  Index waves_per_wg = static_cast<Index>(loom::kernel::subgroup::count());
-  Index global_wave =
-      static_cast<Index>(loom::kernel::workgroup::id.x) * waves_per_wg + wid;
-  Index wave_stride =
-      static_cast<Index>(loom::kernel::workgroup::count.x) * waves_per_wg;
-  loom::assume(loom::predicate::range(sub_lane, 0, 31));
-  Index col_vec_max = cols - Index{8};
-  Float8 zero = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-  if (tokens == Index{2}) {
-    Index k_steps = (cols + Index{255}) / Index{256};
-    Index k_off = global_wave % k_steps;
-    for (Index row = global_wave; row < rows; row = row + wave_stride) {
-      loom::assume(loom::predicate::ge(row, Index{0}));
-      loom::assume(loom::predicate::lt(row, rows));
-      Float8 s0 = zero;
-      Float8 s1 = zero;
-      for (Index ks = Index{0}; ks < k_steps; ks = ks + Index{1}) {
-        Index step = ks + k_off;
-        if (step >= k_steps) step = step - k_steps;
-        Index c = step * Index{256} + sub_lane * Index{8};
-        if (c < cols) {
-          loom::assume(loom::predicate::range(c, 0, col_vec_max));
-          BFloat8 w = loom::vector::load<BFloat8>(wv, loom::type::indices{row, c});
-          BFloat8 x0 = loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c});
-          BFloat8 x1 = loom::vector::load<BFloat8>(iv, loom::type::indices{Index{1}, c});
-          Float8 wf = loom::convert<Float8>(w);
-          s0 = vector_fmaf(wf, loom::convert<Float8>(x0), s0);
-          s1 = vector_fmaf(wf, loom::convert<Float8>(x1), s1);
-        }
-      }
-      float r0 = loom::kernel::subgroup::reduce::addf(
-          loom::vector::reduce::addf(s0, 0.0f));
-      float r1 = loom::kernel::subgroup::reduce::addf(
-          loom::vector::reduce::addf(s1, 0.0f));
-      if (sub_lane == Index{0}) {
-        float b = 0.0f;
-        if (has_bias != Index{0}) {
-          b = static_cast<float>(loom::view::load(bv, row));
-        }
-        linear_scalar_publish(has_bias, epilogue, r0, b, Index{0}, row, ov, rv, pv);
-        linear_scalar_publish(has_bias, epilogue, r1, b, Index{1}, row, ov, rv, pv);
-      }
-    }
-  } else {
-    Index last_t = tokens - Index{1};
-    for (Index row = global_wave; row < rows; row = row + wave_stride) {
-      loom::assume(loom::predicate::ge(row, Index{0}));
-      loom::assume(loom::predicate::lt(row, rows));
-      float b = 0.0f;
-      if (sub_lane == Index{0} && has_bias != Index{0}) {
-        b = static_cast<float>(loom::view::load(bv, row));
-      }
-      for (Index tbase = Index{0}; tbase < tokens; tbase = tbase + Index{4}) {
-        Index t0 = tbase;
-        Index t1 = loom::index::min(tbase + Index{1}, last_t);
-        Index t2 = loom::index::min(tbase + Index{2}, last_t);
-        Index t3 = loom::index::min(tbase + Index{3}, last_t);
-        loom::assume(loom::predicate::range(t0, 0, last_t));
-        loom::assume(loom::predicate::range(t1, 0, last_t));
-        loom::assume(loom::predicate::range(t2, 0, last_t));
-        loom::assume(loom::predicate::range(t3, 0, last_t));
-        Float8 s0 = zero;
-        Float8 s1 = zero;
-        Float8 s2 = zero;
-        Float8 s3 = zero;
-        for (Index c = sub_lane * Index{8}; c < cols; c = c + Index{256}) {
-          loom::assume(loom::predicate::range(c, 0, col_vec_max));
-          BFloat8 w = loom::vector::load<BFloat8>(wv, loom::type::indices{row, c});
-          BFloat8 x0 = loom::vector::load<BFloat8>(iv, loom::type::indices{t0, c});
-          BFloat8 x1 = loom::vector::load<BFloat8>(iv, loom::type::indices{t1, c});
-          BFloat8 x2 = loom::vector::load<BFloat8>(iv, loom::type::indices{t2, c});
-          BFloat8 x3 = loom::vector::load<BFloat8>(iv, loom::type::indices{t3, c});
-          Float8 wf = loom::convert<Float8>(w);
-          s0 = vector_fmaf(wf, loom::convert<Float8>(x0), s0);
-          s1 = vector_fmaf(wf, loom::convert<Float8>(x1), s1);
-          s2 = vector_fmaf(wf, loom::convert<Float8>(x2), s2);
-          s3 = vector_fmaf(wf, loom::convert<Float8>(x3), s3);
-        }
-        float r0 = loom::kernel::subgroup::reduce::addf(
-            loom::vector::reduce::addf(s0, 0.0f));
-        float r1 = loom::kernel::subgroup::reduce::addf(
-            loom::vector::reduce::addf(s1, 0.0f));
-        float r2 = loom::kernel::subgroup::reduce::addf(
-            loom::vector::reduce::addf(s2, 0.0f));
-        float r3 = loom::kernel::subgroup::reduce::addf(
-            loom::vector::reduce::addf(s3, 0.0f));
-        if (sub_lane == Index{0}) {
-          linear_scalar_publish(has_bias, epilogue, r0, b, t0, row, ov, rv, pv);
-          Index o1 = tbase + Index{1};
-          if (o1 < tokens) {
-            loom::assume(loom::predicate::lt(o1, tokens));
-            linear_scalar_publish(has_bias, epilogue, r1, b, o1, row, ov, rv, pv);
-          }
-          Index o2 = tbase + Index{2};
-          if (o2 < tokens) {
-            loom::assume(loom::predicate::lt(o2, tokens));
-            linear_scalar_publish(has_bias, epilogue, r2, b, o2, row, ov, rv, pv);
-          }
-          Index o3 = tbase + Index{3};
-          if (o3 < tokens) {
-            loom::assume(loom::predicate::lt(o3, tokens));
-            linear_scalar_publish(has_bias, epilogue, r3, b, o3, row, ov, rv, pv);
-          }
-        }
-      }
-    }
-  }
-}
-
 LOOM_DEVICE LOOM_TEMPLATE_DEF(qwen_tts_linear_tile)
 [[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]
 void qwen_tts_linear_tile_wave32(
@@ -563,15 +424,7 @@ void qwen_tts_linear_tile_wave32(
     loom::type::buffer<const BFloat> aux,
     loom::type::buffer<BFloat> output, Index tokens)
     [[loom::where(loom::target::subgroup::size() == 32u)]] {
-  if (tokens < Index{16}) {
-    if (cols >= Index{8} && (cols % Index{8}) == Index{0}) {
-      linear_vec_smallm_dynamic(rows, cols, has_bias, epilogue, input, weight,
-                                bias, aux, output, tokens);
-    } else {
-      linear_scalar_dynamic(rows, cols, has_bias, epilogue, input, weight, bias,
-                            aux, output, tokens);
-    }
-  } else if (wmma_ok == Index{0}) {
+  if (wmma_ok == Index{0} || tokens < Index{16}) {
     linear_scalar_dynamic(rows, cols, has_bias, epilogue, input, weight, bias,
                           aux, output, tokens);
   } else if (tokens <= Index{32}) {
@@ -683,6 +536,9 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN,
 // from 72 -> ~36-44 for 100% occupancy), eliminate LDS/barriers via pure
 // wave-local subgroup::reduce::addf, and share input vectors across multiple
 // weight rows per wave while keeping the exact 32-lane BFloat8 summation order.
+// Every wave starts at column 0. Starting each wave at another block of 256
+// columns avoids bank conflicts on gfx1151, but it adds in another order, and
+// that changes tokens.
 
 template <int WavesPerWg, int RowsPerWave, int TotalRows>
 static loom::kernel::configuration config_decode_gemv() {
@@ -784,14 +640,10 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN,
   Float8 zero = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
   if constexpr (kColsV == 1024 && RowsPerWave == 4) {
-    Index k0 = global_wave % Index{4};
-    Index k1 = (k0 + Index{1}) % Index{4};
-    Index k2 = (k0 + Index{2}) % Index{4};
-    Index k3 = (k0 + Index{3}) % Index{4};
-    Index c0 = k0 * Index{256} + sub_lane * Index{8};
-    Index c1 = k1 * Index{256} + sub_lane * Index{8};
-    Index c2 = k2 * Index{256} + sub_lane * Index{8};
-    Index c3 = k3 * Index{256} + sub_lane * Index{8};
+    Index c0 = sub_lane * Index{8};
+    Index c1 = c0 + Index{256};
+    Index c2 = c0 + Index{512};
+    Index c3 = c0 + Index{768};
     loom::assume(loom::predicate::range(c0, 0, 1016));
     loom::assume(loom::predicate::range(c1, 0, 1016));
     loom::assume(loom::predicate::range(c2, 0, 1016));
@@ -857,7 +709,6 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN,
     static_assert(RowsPerWave == 2, "Streaming wave32 GEMV uses RowsPerWave=2");
     constexpr long long kColsVecMax = kColsV - 8;
     constexpr long long kSteps = kColsV / 256;
-    Index k_off = global_wave % Index{kSteps};
     for (Index row_base = global_wave * Index{2}; row_base < Index{kRowsV};
          row_base = row_base + wave_stride * Index{2}) {
       Index r0 = row_base;
@@ -867,9 +718,7 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN,
       Float8 s0 = zero;
       Float8 s1 = zero;
       for (Index ks = Index{0}; ks < Index{kSteps}; ks = ks + Index{1}) {
-        Index step = ks + k_off;
-        if (step >= Index{kSteps}) step = step - Index{kSteps};
-        Index c = step * Index{256} + sub_lane * Index{8};
+        Index c = ks * Index{256} + sub_lane * Index{8};
         loom::assume(loom::predicate::range(c, 0, kColsVecMax));
         BFloat8 xv = loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c});
         BFloat8 w0 = loom::vector::load<BFloat8>(wv, loom::type::indices{r0, c});
@@ -944,14 +793,10 @@ template <loom::type::size_type QRowsN, loom::type::size_type KVRowsN,
   Float8 zero = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
   if constexpr (kColsV == 1024 && RowsPerWave == 4) {
-    Index k0 = global_wave % Index{4};
-    Index k1 = (k0 + Index{1}) % Index{4};
-    Index k2 = (k0 + Index{2}) % Index{4};
-    Index k3 = (k0 + Index{3}) % Index{4};
-    Index c0 = k0 * Index{256} + sub_lane * Index{8};
-    Index c1 = k1 * Index{256} + sub_lane * Index{8};
-    Index c2 = k2 * Index{256} + sub_lane * Index{8};
-    Index c3 = k3 * Index{256} + sub_lane * Index{8};
+    Index c0 = sub_lane * Index{8};
+    Index c1 = c0 + Index{256};
+    Index c2 = c0 + Index{512};
+    Index c3 = c0 + Index{768};
     loom::assume(loom::predicate::range(c0, 0, 1016));
     loom::assume(loom::predicate::range(c1, 0, 1016));
     loom::assume(loom::predicate::range(c2, 0, 1016));
@@ -1080,7 +925,6 @@ template <loom::type::size_type QRowsN, loom::type::size_type KVRowsN,
     static_assert(RowsPerWave == 2, "Streaming QKV GEMV uses RowsPerWave=2");
     constexpr long long kColsVecMax = kColsV - 8;
     constexpr long long kSteps = kColsV / 256;
-    Index k_off = global_wave % Index{kSteps};
     for (Index gr = global_wave * Index{2}; gr < Index{kTotal};
          gr = gr + wave_stride * Index{2}) {
       loom::assume(loom::predicate::range(gr, 0, kTotal - 2));
@@ -1092,9 +936,7 @@ template <loom::type::size_type QRowsN, loom::type::size_type KVRowsN,
         loom::assume(loom::predicate::range(r0, 0, kQ - 2));
         loom::assume(loom::predicate::range(r1, 1, kQ - 1));
         for (Index ks = Index{0}; ks < Index{kSteps}; ks = ks + Index{1}) {
-          Index step = ks + k_off;
-          if (step >= Index{kSteps}) step = step - Index{kSteps};
-          Index c = step * Index{256} + sub_lane * Index{8};
+          Index c = ks * Index{256} + sub_lane * Index{8};
           loom::assume(loom::predicate::range(c, 0, kColsVecMax));
           BFloat8 xv = loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c});
           BFloat8 w0 = loom::vector::load<BFloat8>(qw, loom::type::indices{r0, c});
@@ -1117,9 +959,7 @@ template <loom::type::size_type QRowsN, loom::type::size_type KVRowsN,
         loom::assume(loom::predicate::range(r0, 0, kKV - 2));
         loom::assume(loom::predicate::range(r1, 1, kKV - 1));
         for (Index ks = Index{0}; ks < Index{kSteps}; ks = ks + Index{1}) {
-          Index step = ks + k_off;
-          if (step >= Index{kSteps}) step = step - Index{kSteps};
-          Index c = step * Index{256} + sub_lane * Index{8};
+          Index c = ks * Index{256} + sub_lane * Index{8};
           loom::assume(loom::predicate::range(c, 0, kColsVecMax));
           BFloat8 xv = loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c});
           BFloat8 w0 = loom::vector::load<BFloat8>(kw, loom::type::indices{r0, c});
@@ -1142,9 +982,7 @@ template <loom::type::size_type QRowsN, loom::type::size_type KVRowsN,
         loom::assume(loom::predicate::range(r0, 0, kKV - 2));
         loom::assume(loom::predicate::range(r1, 1, kKV - 1));
         for (Index ks = Index{0}; ks < Index{kSteps}; ks = ks + Index{1}) {
-          Index step = ks + k_off;
-          if (step >= Index{kSteps}) step = step - Index{kSteps};
-          Index c = step * Index{256} + sub_lane * Index{8};
+          Index c = ks * Index{256} + sub_lane * Index{8};
           loom::assume(loom::predicate::range(c, 0, kColsVecMax));
           BFloat8 xv = loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c});
           BFloat8 w0 = loom::vector::load<BFloat8>(vw, loom::type::indices{r0, c});
@@ -1256,14 +1094,10 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN,
   Float8 zero = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
 
   if constexpr (kColsV == 1024 && PairsPerWave == 2) {
-    Index k0 = global_wave % Index{4};
-    Index k1 = (k0 + Index{1}) % Index{4};
-    Index k2 = (k0 + Index{2}) % Index{4};
-    Index k3 = (k0 + Index{3}) % Index{4};
-    Index c0 = k0 * Index{256} + sub_lane * Index{8};
-    Index c1 = k1 * Index{256} + sub_lane * Index{8};
-    Index c2 = k2 * Index{256} + sub_lane * Index{8};
-    Index c3 = k3 * Index{256} + sub_lane * Index{8};
+    Index c0 = sub_lane * Index{8};
+    Index c1 = c0 + Index{256};
+    Index c2 = c0 + Index{512};
+    Index c3 = c0 + Index{768};
     loom::assume(loom::predicate::range(c0, 0, 1016));
     loom::assume(loom::predicate::range(c1, 0, 1016));
     loom::assume(loom::predicate::range(c2, 0, 1016));
@@ -1344,14 +1178,11 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN,
     static_assert(PairsPerWave == 1, "Streaming GateUp+SwiGLU uses PairsPerWave=1");
     constexpr long long kColsVecMax = kColsV - 8;
     constexpr long long kSteps = kColsV / 256;
-    Index k_off = global_wave % Index{kSteps};
     for (Index r = global_wave; r < Index{kRowsV}; r = r + wave_stride) {
       loom::assume(loom::predicate::range(r, 0, kRowsV - 1));
       Float8 sg = zero;
       for (Index ks = Index{0}; ks < Index{kSteps}; ks = ks + Index{1}) {
-        Index step = ks + k_off;
-        if (step >= Index{kSteps}) step = step - Index{kSteps};
-        Index c = step * Index{256} + sub_lane * Index{8};
+        Index c = ks * Index{256} + sub_lane * Index{8};
         loom::assume(loom::predicate::range(c, 0, kColsVecMax));
         BFloat8 xv = loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c});
         BFloat8 wg = loom::vector::load<BFloat8>(gw, loom::type::indices{r, c});
@@ -1361,9 +1192,7 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN,
           loom::vector::reduce::addf(sg, 0.0f));
       Float8 su = zero;
       for (Index ks = Index{0}; ks < Index{kSteps}; ks = ks + Index{1}) {
-        Index step = ks + k_off;
-        if (step >= Index{kSteps}) step = step - Index{kSteps};
-        Index c = step * Index{256} + sub_lane * Index{8};
+        Index c = ks * Index{256} + sub_lane * Index{8};
         loom::assume(loom::predicate::range(c, 0, kColsVecMax));
         BFloat8 xv = loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c});
         BFloat8 wu = loom::vector::load<BFloat8>(uw, loom::type::indices{r, c});

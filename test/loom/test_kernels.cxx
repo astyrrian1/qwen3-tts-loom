@@ -487,7 +487,7 @@ void test_swiglu_3072_ref(loom::type::buffer<const BFloat> gate,
 }
 
 // Small-M production wrapper exercising linear_body -> qwen_tts_linear_tile
-// (dispatches to linear_vec_smallm_dynamic on gfx11 wave32, scalar on CPU).
+// (dispatches to linear_scalar_dynamic below 16 tokens).
 [[loom::kernel(test_config_scalar_lin), loom::symbol("test_smallm_plain_prod")]]
 void test_smallm_plain_prod(loom::type::buffer<const BFloat> input,
                             loom::type::buffer<const BFloat> weight,
@@ -783,7 +783,7 @@ void test_gemv_1024x2048_ref(loom::type::buffer<const BFloat> input,
 }
 
 // Non-256-multiple cols=24 with has_bias=1 and epilogue=4 (SiLU): routes both
-// tokens=1 and tokens=15 through qwen_tts_linear_tile -> linear_vec_smallm_dynamic.
+// tokens=1 and tokens=15 through qwen_tts_linear_tile -> linear_scalar_dynamic.
 [[loom::kernel(test_config_scalar_lin), loom::symbol("test_smallm_bias_silu_prod")]]
 void test_smallm_bias_silu_prod(loom::type::buffer<const BFloat> input,
                                 loom::type::buffer<const BFloat> weight,
