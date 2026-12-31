@@ -14,6 +14,28 @@
 #include "q4.cxx"
 
 #include <loomcxx/command.h>
+#ifdef TTS_PRED_Q4
+#define TTS_PRED_BYTES(R, C) q4_tensor_bytes(R, C)
+#define TTS_PRED_QKV_M2 qwen_tts_lin_q4_pred_qkv_m2
+#define TTS_PRED_PO_M2 qwen_tts_lin_q4_po_m2
+#define TTS_PRED_GU_M2 qwen_tts_lin_q4_pred_gateup_swiglu_m2
+#define TTS_PRED_PD_M2 qwen_tts_lin_q4_pdown_m2
+#define TTS_PRED_QKV_NORM qwen_tts_lin_q4_pred_qkv_norm
+#define TTS_PRED_PO_SQ qwen_tts_lin_q4_po_decode_sq
+#define TTS_PRED_GU_NORM qwen_tts_lin_q4_pred_gateup_swiglu_norm
+#define TTS_PRED_PD_SQ qwen_tts_lin_q4_pdown_decode_sq
+#else
+#define TTS_PRED_BYTES(R, C) q8_tensor_bytes(R, C)
+#define TTS_PRED_QKV_M2 qwen_tts_lin_q8_pred_qkv_m2
+#define TTS_PRED_PO_M2 qwen_tts_lin_q8_po_m2
+#define TTS_PRED_GU_M2 qwen_tts_lin_q8_pred_gateup_swiglu_m2
+#define TTS_PRED_PD_M2 qwen_tts_lin_q8_pdown_m2
+#define TTS_PRED_QKV_NORM qwen_tts_lin_q8_pred_qkv_norm
+#define TTS_PRED_PO_SQ qwen_tts_lin_q8_po_decode_sq
+#define TTS_PRED_GU_NORM qwen_tts_lin_q8_pred_gateup_swiglu_norm
+#define TTS_PRED_PD_SQ qwen_tts_lin_q8_pdown_decode_sq
+#endif
+
 
 // --- Prefill stage -------------------------------------------------------
 
@@ -326,16 +348,16 @@ void qwen_tts_predictor(
           parameters,
           "talker.code_predictor.model.layers.{}.post_attention_layernorm.weight",
           layer);
-      auto qw = loom::command::parameter<loom::type::shape<q8_tensor_bytes(2048, 1024)>, const unsigned char>(
+      auto qw = loom::command::parameter<loom::type::shape<TTS_PRED_BYTES(2048, 1024)>, const unsigned char>(
           parameters, "talker.code_predictor.model.layers.{}.self_attn.q_proj.weight",
           layer);
-      auto kw = loom::command::parameter<loom::type::shape<q8_tensor_bytes(1024, 1024)>, const unsigned char>(
+      auto kw = loom::command::parameter<loom::type::shape<TTS_PRED_BYTES(1024, 1024)>, const unsigned char>(
           parameters, "talker.code_predictor.model.layers.{}.self_attn.k_proj.weight",
           layer);
-      auto vw = loom::command::parameter<loom::type::shape<q8_tensor_bytes(1024, 1024)>, const unsigned char>(
+      auto vw = loom::command::parameter<loom::type::shape<TTS_PRED_BYTES(1024, 1024)>, const unsigned char>(
           parameters, "talker.code_predictor.model.layers.{}.self_attn.v_proj.weight",
           layer);
-      auto ow = loom::command::parameter<loom::type::shape<q8_tensor_bytes(1024, 2048)>, const unsigned char>(
+      auto ow = loom::command::parameter<loom::type::shape<TTS_PRED_BYTES(1024, 2048)>, const unsigned char>(
           parameters, "talker.code_predictor.model.layers.{}.self_attn.o_proj.weight",
           layer);
       auto qn = loom::command::parameter<loom::type::shape<128>, const BFloat>(
@@ -344,13 +366,13 @@ void qwen_tts_predictor(
       auto kn = loom::command::parameter<loom::type::shape<128>, const BFloat>(
           parameters, "talker.code_predictor.model.layers.{}.self_attn.k_norm.weight",
           layer);
-      auto gw = loom::command::parameter<loom::type::shape<q8_tensor_bytes(3072, 1024)>, const unsigned char>(
+      auto gw = loom::command::parameter<loom::type::shape<TTS_PRED_BYTES(3072, 1024)>, const unsigned char>(
           parameters, "talker.code_predictor.model.layers.{}.mlp.gate_proj.weight",
           layer);
-      auto uw = loom::command::parameter<loom::type::shape<q8_tensor_bytes(3072, 1024)>, const unsigned char>(
+      auto uw = loom::command::parameter<loom::type::shape<TTS_PRED_BYTES(3072, 1024)>, const unsigned char>(
           parameters, "talker.code_predictor.model.layers.{}.mlp.up_proj.weight",
           layer);
-      auto dw = loom::command::parameter<loom::type::shape<q8_tensor_bytes(1024, 3072)>, const unsigned char>(
+      auto dw = loom::command::parameter<loom::type::shape<TTS_PRED_BYTES(1024, 3072)>, const unsigned char>(
           parameters, "talker.code_predictor.model.layers.{}.mlp.down_proj.weight",
           layer);
       Offset layer_offset =
@@ -361,7 +383,7 @@ void qwen_tts_predictor(
       auto n_const = loom::buffer::cast<const BFloat>(pred_n2);
       loom::kernel::launch<qwen_tts_pred_rmsnorm_m2>(
           h_const, loom::command::base(ln1), pred_n2);
-      loom::kernel::launch<qwen_tts_lin_q8_pred_qkv_m2>(
+      loom::kernel::launch<TTS_PRED_QKV_M2>(
           n_const, loom::command::base(qw), loom::command::base(kw),
           loom::command::base(vw), pred_q2, pred_k2, pred_v2);
       loom::kernel::launch<qwen_tts_dec_qkv_rope_attn_m2>(
@@ -370,14 +392,14 @@ void qwen_tts_predictor(
           loom::buffer::cast<const BFloat>(pred_v2),
           loom::command::base(qn), loom::command::base(kn),
           streams, layer_offset, pred_a2);
-      loom::kernel::launch<qwen_tts_lin_q8_po_m2>(
+      loom::kernel::launch<TTS_PRED_PO_M2>(
           loom::buffer::cast<const BFloat>(pred_a2), loom::command::base(ow),
           h_const, pred_h2);
       loom::kernel::launch<qwen_tts_pred_rmsnorm_m2>(
           h_const, loom::command::base(ln2), pred_n2);
-      loom::kernel::launch<qwen_tts_lin_q8_pred_gateup_swiglu_m2>(
+      loom::kernel::launch<TTS_PRED_GU_M2>(
           n_const, loom::command::base(gw), loom::command::base(uw), pred_fc2);
-      loom::kernel::launch<qwen_tts_lin_q8_pdown_m2>(
+      loom::kernel::launch<TTS_PRED_PD_M2>(
           loom::buffer::cast<const BFloat>(pred_fc2), loom::command::base(dw),
           h_const, pred_h2);
     }
@@ -418,16 +440,16 @@ void qwen_tts_predictor(
             parameters,
             "talker.code_predictor.model.layers.{}.post_attention_layernorm.weight",
             layer);
-        auto qw = loom::command::parameter<loom::type::shape<q8_tensor_bytes(2048, 1024)>, const unsigned char>(
+        auto qw = loom::command::parameter<loom::type::shape<TTS_PRED_BYTES(2048, 1024)>, const unsigned char>(
             parameters,
             "talker.code_predictor.model.layers.{}.self_attn.q_proj.weight", layer);
-        auto kw = loom::command::parameter<loom::type::shape<q8_tensor_bytes(1024, 1024)>, const unsigned char>(
+        auto kw = loom::command::parameter<loom::type::shape<TTS_PRED_BYTES(1024, 1024)>, const unsigned char>(
             parameters,
             "talker.code_predictor.model.layers.{}.self_attn.k_proj.weight", layer);
-        auto vw = loom::command::parameter<loom::type::shape<q8_tensor_bytes(1024, 1024)>, const unsigned char>(
+        auto vw = loom::command::parameter<loom::type::shape<TTS_PRED_BYTES(1024, 1024)>, const unsigned char>(
             parameters,
             "talker.code_predictor.model.layers.{}.self_attn.v_proj.weight", layer);
-        auto ow = loom::command::parameter<loom::type::shape<q8_tensor_bytes(1024, 2048)>, const unsigned char>(
+        auto ow = loom::command::parameter<loom::type::shape<TTS_PRED_BYTES(1024, 2048)>, const unsigned char>(
             parameters,
             "talker.code_predictor.model.layers.{}.self_attn.o_proj.weight", layer);
         auto qn = loom::command::parameter<loom::type::shape<128>, const BFloat>(
@@ -436,13 +458,13 @@ void qwen_tts_predictor(
         auto kn = loom::command::parameter<loom::type::shape<128>, const BFloat>(
             parameters,
             "talker.code_predictor.model.layers.{}.self_attn.k_norm.weight", layer);
-        auto gw = loom::command::parameter<loom::type::shape<q8_tensor_bytes(3072, 1024)>, const unsigned char>(
+        auto gw = loom::command::parameter<loom::type::shape<TTS_PRED_BYTES(3072, 1024)>, const unsigned char>(
             parameters,
             "talker.code_predictor.model.layers.{}.mlp.gate_proj.weight", layer);
-        auto uw = loom::command::parameter<loom::type::shape<q8_tensor_bytes(3072, 1024)>, const unsigned char>(
+        auto uw = loom::command::parameter<loom::type::shape<TTS_PRED_BYTES(3072, 1024)>, const unsigned char>(
             parameters,
             "talker.code_predictor.model.layers.{}.mlp.up_proj.weight", layer);
-        auto dw = loom::command::parameter<loom::type::shape<q8_tensor_bytes(1024, 3072)>, const unsigned char>(
+        auto dw = loom::command::parameter<loom::type::shape<TTS_PRED_BYTES(1024, 3072)>, const unsigned char>(
             parameters,
             "talker.code_predictor.model.layers.{}.mlp.down_proj.weight", layer);
         Offset layer_offset =
@@ -450,7 +472,7 @@ void qwen_tts_predictor(
             loom::index::scale(layer,
                                Offset{static_cast<unsigned long long>(kPredictorKvLayerBytes)});
         auto h_const = loom::buffer::cast<const BFloat>(pred_h1);
-        loom::kernel::launch<qwen_tts_lin_q8_pred_qkv_norm>(
+        loom::kernel::launch<TTS_PRED_QKV_NORM>(
             h_const, loom::command::base(ln1),
             loom::buffer::cast<const float>(pred_sq),
             loom::command::base(qw), loom::command::base(kw),
@@ -461,14 +483,14 @@ void qwen_tts_predictor(
             loom::buffer::cast<const BFloat>(pred_v1),
             loom::command::base(qn), loom::command::base(kn),
             streams, layer_offset, pred_a1, pos_i);
-        loom::kernel::launch<qwen_tts_lin_q8_po_decode_sq>(
+        loom::kernel::launch<TTS_PRED_PO_SQ>(
             loom::buffer::cast<const BFloat>(pred_a1), loom::command::base(ow),
             h_const, pred_h1, pred_sq);
-        loom::kernel::launch<qwen_tts_lin_q8_pred_gateup_swiglu_norm>(
+        loom::kernel::launch<TTS_PRED_GU_NORM>(
             h_const, loom::command::base(ln2),
             loom::buffer::cast<const float>(pred_sq),
             loom::command::base(gw), loom::command::base(uw), pred_fc1);
-        loom::kernel::launch<qwen_tts_lin_q8_pdown_decode_sq>(
+        loom::kernel::launch<TTS_PRED_PD_SQ>(
             loom::buffer::cast<const BFloat>(pred_fc1), loom::command::base(dw),
             h_const, pred_h1, pred_sq);
       }
@@ -2098,7 +2120,9 @@ TTS_DEFINE_PACK_Q8_CMD(qwen_tts_pack_q8_6291456, qwen_tts_pack_q8_kernel_6291456
     loom::kernel::launch<KERNEL_NAME>(output, input);                          \
   }
 
+TTS_DEFINE_PACK_Q4_CMD(qwen_tts_pack_q4_1048576, qwen_tts_pack_q4_kernel_1048576)
 TTS_DEFINE_PACK_Q4_CMD(qwen_tts_pack_q4_2097152, qwen_tts_pack_q4_kernel_2097152)
+TTS_DEFINE_PACK_Q4_CMD(qwen_tts_pack_q4_3145728, qwen_tts_pack_q4_kernel_3145728)
 TTS_DEFINE_PACK_Q4_CMD(qwen_tts_pack_q4_4194304, qwen_tts_pack_q4_kernel_4194304)
 TTS_DEFINE_PACK_Q4_CMD(qwen_tts_pack_q4_12582912, qwen_tts_pack_q4_kernel_12582912)
 
