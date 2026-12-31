@@ -119,6 +119,7 @@ class WeightsPolicyTest(unittest.TestCase):
         candidates = [
             REPO_ROOT / "parameter/speech_tokenizer.safetensors",
             REPO_ROOT / "parameter_06b/speech_tokenizer.safetensors",
+            REPO_ROOT / "parameter_06b_base/speech_tokenizer.safetensors",
         ]
         present = [p for p in candidates if p.is_file()]
         if not present:

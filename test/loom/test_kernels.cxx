@@ -9,6 +9,7 @@
 #include "../../program/model/talker.cxx"
 #include "../../program/model/prefill.cxx"
 #include "../../program/model/codec.cxx"
+#include "../../program/model/base.cxx"
 
 static loom::kernel::configuration test_cast_config(Index count) {
   QWEN_TTS_LAUNCH_1024();
@@ -829,4 +830,49 @@ void test_rmsnorm_m1_2048_prod(loom::type::buffer<const BFloat> input,
                                loom::type::buffer<const BFloat> weight,
                                loom::type::buffer<BFloat> output) {
   dec_rmsnorm_m1_body<2048>(input, weight, output);
+}
+
+// --- 0.6B Base speaker encoder FC (1024x3072) prod + scalar ref wrappers ---
+
+[[loom::kernel(config_tts_base), loom::symbol("test_base_fc_06b_prod")]]
+void test_base_fc_06b_prod(loom::type::buffer<const BFloat> pooled,
+                           loom::type::buffer<const BFloat> weight,
+                           loom::type::buffer<const BFloat> bias,
+                           loom::type::buffer<unsigned char> conditioning,
+                           int slot_i) {
+  loom::assume(loom::predicate::range(slot_i, 0, 15));
+  tts_base_fc_body<1024>(pooled, Offset{0}, loom::index::cast(slot_i),
+                         weight, bias, conditioning);
+}
+
+[[loom::kernel(config_tts_base), loom::symbol("test_base_fc_06b_ref")]]
+void test_base_fc_06b_ref(loom::type::buffer<const BFloat> pooled,
+                          loom::type::buffer<const BFloat> weight,
+                          loom::type::buffer<const BFloat> bias,
+                          loom::type::buffer<unsigned char> conditioning,
+                          int slot_i) {
+  loom::assume(loom::predicate::range(slot_i, 0, 15));
+  Index slot = loom::index::cast(slot_i);
+  auto pv = loom::buffer::view<3072>(pooled, Offset{0}, {});
+  auto wv = loom::buffer::view<1024, 3072, 1>(weight, {});
+  auto bv = loom::buffer::view<1024>(bias, {});
+  auto out = loom::buffer::view<1024>(
+      loom::buffer::cast<BFloat>(conditioning),
+      loom::index::scale(slot, Offset{8192}), {});
+  Index task_stride = static_cast<Index>(loom::kernel::workgroup::count.x);
+  Index lane = static_cast<Index>(loom::kernel::workitem::id.x);
+  if (lane == Index{0}) {
+    for (Index co = static_cast<Index>(loom::kernel::workgroup::id.x);
+         co < Index{1024}; co = co + task_stride) {
+      loom::assume(loom::predicate::range(co, 0, 1023));
+      float acc = 0.0f;
+      for (Index ci = Index{0}; ci < Index{3072}; ci = ci + Index{1}) {
+        loom::assume(loom::predicate::range(ci, 0, 3071));
+        acc = acc + static_cast<float>(loom::view::load(pv, ci)) *
+                    static_cast<float>(loom::view::load(wv, co, ci, Index{0}));
+      }
+      float y = bf16_round(acc + static_cast<float>(loom::view::load(bv, co)));
+      loom::view::store(static_cast<BFloat>(y), out, co);
+    }
+  }
 }

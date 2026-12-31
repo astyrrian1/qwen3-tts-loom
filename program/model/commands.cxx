@@ -1458,360 +1458,360 @@ void qwen_tts_voice_upload(
 
 // --- Voice upload stage (Base ECAPA-TDNN speaker encoder) ----------------
 
-[[loom::command_program, loom::symbol("qwen_tts_voice_upload_base")]]
-void qwen_tts_voice_upload_base(
-    [[loom::launch]] loom::type::buffer<const unsigned char> parameters,
-    loom::type::buffer<unsigned char> work,
-    loom::type::buffer<unsigned char> requests,
-    loom::type::buffer<unsigned char> conditioning,
-    loom::type::buffer<unsigned char> streams,
-    loom::type::buffer<unsigned char> output) {
-  (void)requests;
-  (void)output;
-  loom::kernel::launch<tts_base_init_tables>(work, streams);
-  loom::kernel::launch<tts_base_init_basis>(work, streams);
-  loom::kernel::launch<tts_base_stft_prep>(work, streams);
-  loom::kernel::launch<tts_base_dft>(work, streams);
-  loom::kernel::launch<tts_base_mel>(work, streams);
-  auto w0 = loom::command::parameter<loom::type::shape<512, 128, 5>, const BFloat>(
-      parameters, "speaker_encoder.blocks.0.conv.weight");
-  auto b0 = loom::command::parameter<loom::type::shape<512>, const BFloat>(
-      parameters, "speaker_encoder.blocks.0.conv.bias");
-  loom::kernel::launch<tts_base_conv0>(
-      work, streams, loom::command::base(w0), loom::command::base(b0),
-      Offset{kBaseMelsOffset}, Offset{kBaseX0Offset});
-  // SE-Res2Net block 1 (dilation 2).
-  auto w1 = loom::command::parameter<loom::type::shape<512, 512, 1>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.tdnn1.conv.weight");
-  auto b1 = loom::command::parameter<loom::type::shape<512>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.tdnn1.conv.bias");
-  loom::kernel::launch<tts_base_pw512>(
-      work, streams, loom::command::base(w1), loom::command::base(b1),
-      Offset{kBaseX0Offset}, Offset{kBaseTmpAOffset});
-  loom::kernel::launch<tts_base_res_copy>(work, streams);
-  auto w2 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.0.conv.weight");
-  auto b2 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.0.conv.bias");
-  {
-    int chunk_i = 1;
-    loom::kernel::launch<tts_base_res_d2_noadd>(
-        work, streams, loom::command::base(w2), loom::command::base(b2),
-        chunk_i);
-  }
-  auto w3 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.1.conv.weight");
-  auto b3 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.1.conv.bias");
-  {
-    int chunk_i = 2;
-    loom::kernel::launch<tts_base_res_d2_add>(
-        work, streams, loom::command::base(w3), loom::command::base(b3),
-        chunk_i);
-  }
-  auto w4 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.2.conv.weight");
-  auto b4 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.2.conv.bias");
-  {
-    int chunk_i = 3;
-    loom::kernel::launch<tts_base_res_d2_add>(
-        work, streams, loom::command::base(w4), loom::command::base(b4),
-        chunk_i);
-  }
-  auto w5 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.3.conv.weight");
-  auto b5 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.3.conv.bias");
-  {
-    int chunk_i = 4;
-    loom::kernel::launch<tts_base_res_d2_add>(
-        work, streams, loom::command::base(w5), loom::command::base(b5),
-        chunk_i);
-  }
-  auto w6 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.4.conv.weight");
-  auto b6 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.4.conv.bias");
-  {
-    int chunk_i = 5;
-    loom::kernel::launch<tts_base_res_d2_add>(
-        work, streams, loom::command::base(w6), loom::command::base(b6),
-        chunk_i);
-  }
-  auto w7 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.5.conv.weight");
-  auto b7 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.5.conv.bias");
-  {
-    int chunk_i = 6;
-    loom::kernel::launch<tts_base_res_d2_add>(
-        work, streams, loom::command::base(w7), loom::command::base(b7),
-        chunk_i);
-  }
-  auto w8 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.6.conv.weight");
-  auto b8 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.6.conv.bias");
-  {
-    int chunk_i = 7;
-    loom::kernel::launch<tts_base_res_d2_add>(
-        work, streams, loom::command::base(w8), loom::command::base(b8),
-        chunk_i);
-  }
-  auto w9 = loom::command::parameter<loom::type::shape<512, 512, 1>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.tdnn2.conv.weight");
-  auto b9 = loom::command::parameter<loom::type::shape<512>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.tdnn2.conv.bias");
-  loom::kernel::launch<tts_base_pw512>(
-      work, streams, loom::command::base(w9), loom::command::base(b9),
-      Offset{kBaseTmpBOffset}, Offset{kBaseTmpAOffset});
-  loom::kernel::launch<tts_base_se_mean>(work, streams);
-  auto w10 = loom::command::parameter<loom::type::shape<128, 512, 1>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.se_block.conv1.weight");
-  auto b10 = loom::command::parameter<loom::type::shape<128>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.se_block.conv1.bias");
-  loom::kernel::launch<tts_base_se_fc1>(
-      work, streams, loom::command::base(w10), loom::command::base(b10));
-  auto w11 = loom::command::parameter<loom::type::shape<512, 128, 1>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.se_block.conv2.weight");
-  auto b11 = loom::command::parameter<loom::type::shape<512>, const BFloat>(
-      parameters, "speaker_encoder.blocks.1.se_block.conv2.bias");
-  loom::kernel::launch<tts_base_se_fc2>(
-      work, streams, loom::command::base(w11), loom::command::base(b11));
-  loom::kernel::launch<tts_base_se_combine>(
-      work, streams, Offset{kBaseX0Offset}, Offset{kBaseX1Offset});
-  // SE-Res2Net block 2 (dilation 3).
-  auto w12 = loom::command::parameter<loom::type::shape<512, 512, 1>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.tdnn1.conv.weight");
-  auto b12 = loom::command::parameter<loom::type::shape<512>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.tdnn1.conv.bias");
-  loom::kernel::launch<tts_base_pw512>(
-      work, streams, loom::command::base(w12), loom::command::base(b12),
-      Offset{kBaseX1Offset}, Offset{kBaseTmpAOffset});
-  loom::kernel::launch<tts_base_res_copy>(work, streams);
-  auto w13 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.0.conv.weight");
-  auto b13 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.0.conv.bias");
-  {
-    int chunk_i = 1;
-    loom::kernel::launch<tts_base_res_d3_noadd>(
-        work, streams, loom::command::base(w13), loom::command::base(b13),
-        chunk_i);
-  }
-  auto w14 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.1.conv.weight");
-  auto b14 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.1.conv.bias");
-  {
-    int chunk_i = 2;
-    loom::kernel::launch<tts_base_res_d3_add>(
-        work, streams, loom::command::base(w14), loom::command::base(b14),
-        chunk_i);
-  }
-  auto w15 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.2.conv.weight");
-  auto b15 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.2.conv.bias");
-  {
-    int chunk_i = 3;
-    loom::kernel::launch<tts_base_res_d3_add>(
-        work, streams, loom::command::base(w15), loom::command::base(b15),
-        chunk_i);
-  }
-  auto w16 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.3.conv.weight");
-  auto b16 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.3.conv.bias");
-  {
-    int chunk_i = 4;
-    loom::kernel::launch<tts_base_res_d3_add>(
-        work, streams, loom::command::base(w16), loom::command::base(b16),
-        chunk_i);
-  }
-  auto w17 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.4.conv.weight");
-  auto b17 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.4.conv.bias");
-  {
-    int chunk_i = 5;
-    loom::kernel::launch<tts_base_res_d3_add>(
-        work, streams, loom::command::base(w17), loom::command::base(b17),
-        chunk_i);
-  }
-  auto w18 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.5.conv.weight");
-  auto b18 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.5.conv.bias");
-  {
-    int chunk_i = 6;
-    loom::kernel::launch<tts_base_res_d3_add>(
-        work, streams, loom::command::base(w18), loom::command::base(b18),
-        chunk_i);
-  }
-  auto w19 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.6.conv.weight");
-  auto b19 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.6.conv.bias");
-  {
-    int chunk_i = 7;
-    loom::kernel::launch<tts_base_res_d3_add>(
-        work, streams, loom::command::base(w19), loom::command::base(b19),
-        chunk_i);
-  }
-  auto w20 = loom::command::parameter<loom::type::shape<512, 512, 1>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.tdnn2.conv.weight");
-  auto b20 = loom::command::parameter<loom::type::shape<512>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.tdnn2.conv.bias");
-  loom::kernel::launch<tts_base_pw512>(
-      work, streams, loom::command::base(w20), loom::command::base(b20),
-      Offset{kBaseTmpBOffset}, Offset{kBaseTmpAOffset});
-  loom::kernel::launch<tts_base_se_mean>(work, streams);
-  auto w21 = loom::command::parameter<loom::type::shape<128, 512, 1>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.se_block.conv1.weight");
-  auto b21 = loom::command::parameter<loom::type::shape<128>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.se_block.conv1.bias");
-  loom::kernel::launch<tts_base_se_fc1>(
-      work, streams, loom::command::base(w21), loom::command::base(b21));
-  auto w22 = loom::command::parameter<loom::type::shape<512, 128, 1>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.se_block.conv2.weight");
-  auto b22 = loom::command::parameter<loom::type::shape<512>, const BFloat>(
-      parameters, "speaker_encoder.blocks.2.se_block.conv2.bias");
-  loom::kernel::launch<tts_base_se_fc2>(
-      work, streams, loom::command::base(w22), loom::command::base(b22));
-  loom::kernel::launch<tts_base_se_combine>(
-      work, streams, Offset{kBaseX1Offset}, Offset{kBaseX2Offset});
-  // SE-Res2Net block 3 (dilation 4).
-  auto w23 = loom::command::parameter<loom::type::shape<512, 512, 1>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.tdnn1.conv.weight");
-  auto b23 = loom::command::parameter<loom::type::shape<512>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.tdnn1.conv.bias");
-  loom::kernel::launch<tts_base_pw512>(
-      work, streams, loom::command::base(w23), loom::command::base(b23),
-      Offset{kBaseX2Offset}, Offset{kBaseTmpAOffset});
-  loom::kernel::launch<tts_base_res_copy>(work, streams);
-  auto w24 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.0.conv.weight");
-  auto b24 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.0.conv.bias");
-  {
-    int chunk_i = 1;
-    loom::kernel::launch<tts_base_res_d4_noadd>(
-        work, streams, loom::command::base(w24), loom::command::base(b24),
-        chunk_i);
-  }
-  auto w25 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.1.conv.weight");
-  auto b25 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.1.conv.bias");
-  {
-    int chunk_i = 2;
-    loom::kernel::launch<tts_base_res_d4_add>(
-        work, streams, loom::command::base(w25), loom::command::base(b25),
-        chunk_i);
-  }
-  auto w26 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.2.conv.weight");
-  auto b26 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.2.conv.bias");
-  {
-    int chunk_i = 3;
-    loom::kernel::launch<tts_base_res_d4_add>(
-        work, streams, loom::command::base(w26), loom::command::base(b26),
-        chunk_i);
-  }
-  auto w27 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.3.conv.weight");
-  auto b27 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.3.conv.bias");
-  {
-    int chunk_i = 4;
-    loom::kernel::launch<tts_base_res_d4_add>(
-        work, streams, loom::command::base(w27), loom::command::base(b27),
-        chunk_i);
-  }
-  auto w28 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.4.conv.weight");
-  auto b28 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.4.conv.bias");
-  {
-    int chunk_i = 5;
-    loom::kernel::launch<tts_base_res_d4_add>(
-        work, streams, loom::command::base(w28), loom::command::base(b28),
-        chunk_i);
-  }
-  auto w29 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.5.conv.weight");
-  auto b29 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.5.conv.bias");
-  {
-    int chunk_i = 6;
-    loom::kernel::launch<tts_base_res_d4_add>(
-        work, streams, loom::command::base(w29), loom::command::base(b29),
-        chunk_i);
-  }
-  auto w30 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.6.conv.weight");
-  auto b30 = loom::command::parameter<loom::type::shape<64>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.6.conv.bias");
-  {
-    int chunk_i = 7;
-    loom::kernel::launch<tts_base_res_d4_add>(
-        work, streams, loom::command::base(w30), loom::command::base(b30),
-        chunk_i);
-  }
-  auto w31 = loom::command::parameter<loom::type::shape<512, 512, 1>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.tdnn2.conv.weight");
-  auto b31 = loom::command::parameter<loom::type::shape<512>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.tdnn2.conv.bias");
-  loom::kernel::launch<tts_base_pw512>(
-      work, streams, loom::command::base(w31), loom::command::base(b31),
-      Offset{kBaseTmpBOffset}, Offset{kBaseTmpAOffset});
-  loom::kernel::launch<tts_base_se_mean>(work, streams);
-  auto w32 = loom::command::parameter<loom::type::shape<128, 512, 1>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.se_block.conv1.weight");
-  auto b32 = loom::command::parameter<loom::type::shape<128>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.se_block.conv1.bias");
-  loom::kernel::launch<tts_base_se_fc1>(
-      work, streams, loom::command::base(w32), loom::command::base(b32));
-  auto w33 = loom::command::parameter<loom::type::shape<512, 128, 1>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.se_block.conv2.weight");
-  auto b33 = loom::command::parameter<loom::type::shape<512>, const BFloat>(
-      parameters, "speaker_encoder.blocks.3.se_block.conv2.bias");
-  loom::kernel::launch<tts_base_se_fc2>(
-      work, streams, loom::command::base(w33), loom::command::base(b33));
-  loom::kernel::launch<tts_base_se_combine>(
-      work, streams, Offset{kBaseX2Offset}, Offset{kBaseX3Offset});
-  auto w34 = loom::command::parameter<loom::type::shape<1536, 1536, 1>, const BFloat>(
-      parameters, "speaker_encoder.mfa.conv.weight");
-  auto b34 = loom::command::parameter<loom::type::shape<1536>, const BFloat>(
-      parameters, "speaker_encoder.mfa.conv.bias");
-  loom::kernel::launch<tts_base_mfa>(
-      work, streams, loom::command::base(w34), loom::command::base(b34));
-  loom::kernel::launch<tts_base_asp_stats>(work, streams);
-  auto w35 = loom::command::parameter<loom::type::shape<128, 4608, 1>, const BFloat>(
-      parameters, "speaker_encoder.asp.tdnn.conv.weight");
-  auto b35 = loom::command::parameter<loom::type::shape<128>, const BFloat>(
-      parameters, "speaker_encoder.asp.tdnn.conv.bias");
-  loom::kernel::launch<tts_base_asp_tdnn>(
-      work, streams, loom::command::base(w35), loom::command::base(b35));
-  auto w36 = loom::command::parameter<loom::type::shape<1536, 128, 1>, const BFloat>(
-      parameters, "speaker_encoder.asp.conv.weight");
-  auto b36 = loom::command::parameter<loom::type::shape<1536>, const BFloat>(
-      parameters, "speaker_encoder.asp.conv.bias");
-  loom::kernel::launch<tts_base_asp_conv>(
-      work, streams, loom::command::base(w36), loom::command::base(b36), Offset{kBaseAspTdnnOffset}, Offset{kBaseAspAttnOffset});
-  loom::kernel::launch<tts_base_asp_softmax>(work, streams);
-  loom::kernel::launch<tts_base_asp_pool>(work, streams);
-  auto w37 = loom::command::parameter<loom::type::shape<2048, 3072, 1>, const BFloat>(
-      parameters, "speaker_encoder.fc.weight");
-  auto b37 = loom::command::parameter<loom::type::shape<2048>, const BFloat>(
-      parameters, "speaker_encoder.fc.bias");
-  loom::kernel::launch<tts_base_fc>(
-      work, streams, loom::command::base(w37), loom::command::base(b37),
-      conditioning);
+#define TTS_DEFINE_BASE_UPLOAD_CMD(CMD_NAME, FC_DIM, FC_KERNEL) \
+[[loom::command_program, loom::symbol(#CMD_NAME)]] \
+void CMD_NAME( \
+    [[loom::launch]] loom::type::buffer<const unsigned char> parameters, \
+    loom::type::buffer<unsigned char> work, \
+    loom::type::buffer<unsigned char> requests, \
+    loom::type::buffer<unsigned char> conditioning, \
+    loom::type::buffer<unsigned char> streams, \
+    loom::type::buffer<unsigned char> output) { \
+  (void)requests; \
+  (void)output; \
+  loom::kernel::launch<tts_base_init_tables>(work, streams); \
+  loom::kernel::launch<tts_base_init_basis>(work, streams); \
+  loom::kernel::launch<tts_base_stft_prep>(work, streams); \
+  loom::kernel::launch<tts_base_dft>(work, streams); \
+  loom::kernel::launch<tts_base_mel>(work, streams); \
+  auto w0 = loom::command::parameter<loom::type::shape<512, 128, 5>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.0.conv.weight"); \
+  auto b0 = loom::command::parameter<loom::type::shape<512>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.0.conv.bias"); \
+  loom::kernel::launch<tts_base_conv0>( \
+      work, streams, loom::command::base(w0), loom::command::base(b0), \
+      Offset{kBaseMelsOffset}, Offset{kBaseX0Offset}); \
+  auto w1 = loom::command::parameter<loom::type::shape<512, 512, 1>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.tdnn1.conv.weight"); \
+  auto b1 = loom::command::parameter<loom::type::shape<512>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.tdnn1.conv.bias"); \
+  loom::kernel::launch<tts_base_pw512>( \
+      work, streams, loom::command::base(w1), loom::command::base(b1), \
+      Offset{kBaseX0Offset}, Offset{kBaseTmpAOffset}); \
+  loom::kernel::launch<tts_base_res_copy>(work, streams); \
+  auto w2 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.0.conv.weight"); \
+  auto b2 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.0.conv.bias"); \
+  { \
+    int chunk_i = 1; \
+    loom::kernel::launch<tts_base_res_d2_noadd>( \
+        work, streams, loom::command::base(w2), loom::command::base(b2), \
+        chunk_i); \
+  } \
+  auto w3 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.1.conv.weight"); \
+  auto b3 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.1.conv.bias"); \
+  { \
+    int chunk_i = 2; \
+    loom::kernel::launch<tts_base_res_d2_add>( \
+        work, streams, loom::command::base(w3), loom::command::base(b3), \
+        chunk_i); \
+  } \
+  auto w4 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.2.conv.weight"); \
+  auto b4 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.2.conv.bias"); \
+  { \
+    int chunk_i = 3; \
+    loom::kernel::launch<tts_base_res_d2_add>( \
+        work, streams, loom::command::base(w4), loom::command::base(b4), \
+        chunk_i); \
+  } \
+  auto w5 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.3.conv.weight"); \
+  auto b5 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.3.conv.bias"); \
+  { \
+    int chunk_i = 4; \
+    loom::kernel::launch<tts_base_res_d2_add>( \
+        work, streams, loom::command::base(w5), loom::command::base(b5), \
+        chunk_i); \
+  } \
+  auto w6 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.4.conv.weight"); \
+  auto b6 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.4.conv.bias"); \
+  { \
+    int chunk_i = 5; \
+    loom::kernel::launch<tts_base_res_d2_add>( \
+        work, streams, loom::command::base(w6), loom::command::base(b6), \
+        chunk_i); \
+  } \
+  auto w7 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.5.conv.weight"); \
+  auto b7 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.5.conv.bias"); \
+  { \
+    int chunk_i = 6; \
+    loom::kernel::launch<tts_base_res_d2_add>( \
+        work, streams, loom::command::base(w7), loom::command::base(b7), \
+        chunk_i); \
+  } \
+  auto w8 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.6.conv.weight"); \
+  auto b8 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.res2net_block.blocks.6.conv.bias"); \
+  { \
+    int chunk_i = 7; \
+    loom::kernel::launch<tts_base_res_d2_add>( \
+        work, streams, loom::command::base(w8), loom::command::base(b8), \
+        chunk_i); \
+  } \
+  auto w9 = loom::command::parameter<loom::type::shape<512, 512, 1>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.tdnn2.conv.weight"); \
+  auto b9 = loom::command::parameter<loom::type::shape<512>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.tdnn2.conv.bias"); \
+  loom::kernel::launch<tts_base_pw512>( \
+      work, streams, loom::command::base(w9), loom::command::base(b9), \
+      Offset{kBaseTmpBOffset}, Offset{kBaseTmpAOffset}); \
+  loom::kernel::launch<tts_base_se_mean>(work, streams); \
+  auto w10 = loom::command::parameter<loom::type::shape<128, 512, 1>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.se_block.conv1.weight"); \
+  auto b10 = loom::command::parameter<loom::type::shape<128>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.se_block.conv1.bias"); \
+  loom::kernel::launch<tts_base_se_fc1>( \
+      work, streams, loom::command::base(w10), loom::command::base(b10)); \
+  auto w11 = loom::command::parameter<loom::type::shape<512, 128, 1>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.se_block.conv2.weight"); \
+  auto b11 = loom::command::parameter<loom::type::shape<512>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.1.se_block.conv2.bias"); \
+  loom::kernel::launch<tts_base_se_fc2>( \
+      work, streams, loom::command::base(w11), loom::command::base(b11)); \
+  loom::kernel::launch<tts_base_se_combine>( \
+      work, streams, Offset{kBaseX0Offset}, Offset{kBaseX1Offset}); \
+  auto w12 = loom::command::parameter<loom::type::shape<512, 512, 1>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.tdnn1.conv.weight"); \
+  auto b12 = loom::command::parameter<loom::type::shape<512>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.tdnn1.conv.bias"); \
+  loom::kernel::launch<tts_base_pw512>( \
+      work, streams, loom::command::base(w12), loom::command::base(b12), \
+      Offset{kBaseX1Offset}, Offset{kBaseTmpAOffset}); \
+  loom::kernel::launch<tts_base_res_copy>(work, streams); \
+  auto w13 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.0.conv.weight"); \
+  auto b13 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.0.conv.bias"); \
+  { \
+    int chunk_i = 1; \
+    loom::kernel::launch<tts_base_res_d3_noadd>( \
+        work, streams, loom::command::base(w13), loom::command::base(b13), \
+        chunk_i); \
+  } \
+  auto w14 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.1.conv.weight"); \
+  auto b14 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.1.conv.bias"); \
+  { \
+    int chunk_i = 2; \
+    loom::kernel::launch<tts_base_res_d3_add>( \
+        work, streams, loom::command::base(w14), loom::command::base(b14), \
+        chunk_i); \
+  } \
+  auto w15 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.2.conv.weight"); \
+  auto b15 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.2.conv.bias"); \
+  { \
+    int chunk_i = 3; \
+    loom::kernel::launch<tts_base_res_d3_add>( \
+        work, streams, loom::command::base(w15), loom::command::base(b15), \
+        chunk_i); \
+  } \
+  auto w16 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.3.conv.weight"); \
+  auto b16 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.3.conv.bias"); \
+  { \
+    int chunk_i = 4; \
+    loom::kernel::launch<tts_base_res_d3_add>( \
+        work, streams, loom::command::base(w16), loom::command::base(b16), \
+        chunk_i); \
+  } \
+  auto w17 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.4.conv.weight"); \
+  auto b17 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.4.conv.bias"); \
+  { \
+    int chunk_i = 5; \
+    loom::kernel::launch<tts_base_res_d3_add>( \
+        work, streams, loom::command::base(w17), loom::command::base(b17), \
+        chunk_i); \
+  } \
+  auto w18 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.5.conv.weight"); \
+  auto b18 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.5.conv.bias"); \
+  { \
+    int chunk_i = 6; \
+    loom::kernel::launch<tts_base_res_d3_add>( \
+        work, streams, loom::command::base(w18), loom::command::base(b18), \
+        chunk_i); \
+  } \
+  auto w19 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.6.conv.weight"); \
+  auto b19 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.res2net_block.blocks.6.conv.bias"); \
+  { \
+    int chunk_i = 7; \
+    loom::kernel::launch<tts_base_res_d3_add>( \
+        work, streams, loom::command::base(w19), loom::command::base(b19), \
+        chunk_i); \
+  } \
+  auto w20 = loom::command::parameter<loom::type::shape<512, 512, 1>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.tdnn2.conv.weight"); \
+  auto b20 = loom::command::parameter<loom::type::shape<512>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.tdnn2.conv.bias"); \
+  loom::kernel::launch<tts_base_pw512>( \
+      work, streams, loom::command::base(w20), loom::command::base(b20), \
+      Offset{kBaseTmpBOffset}, Offset{kBaseTmpAOffset}); \
+  loom::kernel::launch<tts_base_se_mean>(work, streams); \
+  auto w21 = loom::command::parameter<loom::type::shape<128, 512, 1>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.se_block.conv1.weight"); \
+  auto b21 = loom::command::parameter<loom::type::shape<128>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.se_block.conv1.bias"); \
+  loom::kernel::launch<tts_base_se_fc1>( \
+      work, streams, loom::command::base(w21), loom::command::base(b21)); \
+  auto w22 = loom::command::parameter<loom::type::shape<512, 128, 1>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.se_block.conv2.weight"); \
+  auto b22 = loom::command::parameter<loom::type::shape<512>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.2.se_block.conv2.bias"); \
+  loom::kernel::launch<tts_base_se_fc2>( \
+      work, streams, loom::command::base(w22), loom::command::base(b22)); \
+  loom::kernel::launch<tts_base_se_combine>( \
+      work, streams, Offset{kBaseX1Offset}, Offset{kBaseX2Offset}); \
+  auto w23 = loom::command::parameter<loom::type::shape<512, 512, 1>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.tdnn1.conv.weight"); \
+  auto b23 = loom::command::parameter<loom::type::shape<512>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.tdnn1.conv.bias"); \
+  loom::kernel::launch<tts_base_pw512>( \
+      work, streams, loom::command::base(w23), loom::command::base(b23), \
+      Offset{kBaseX2Offset}, Offset{kBaseTmpAOffset}); \
+  loom::kernel::launch<tts_base_res_copy>(work, streams); \
+  auto w24 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.0.conv.weight"); \
+  auto b24 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.0.conv.bias"); \
+  { \
+    int chunk_i = 1; \
+    loom::kernel::launch<tts_base_res_d4_noadd>( \
+        work, streams, loom::command::base(w24), loom::command::base(b24), \
+        chunk_i); \
+  } \
+  auto w25 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.1.conv.weight"); \
+  auto b25 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.1.conv.bias"); \
+  { \
+    int chunk_i = 2; \
+    loom::kernel::launch<tts_base_res_d4_add>( \
+        work, streams, loom::command::base(w25), loom::command::base(b25), \
+        chunk_i); \
+  } \
+  auto w26 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.2.conv.weight"); \
+  auto b26 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.2.conv.bias"); \
+  { \
+    int chunk_i = 3; \
+    loom::kernel::launch<tts_base_res_d4_add>( \
+        work, streams, loom::command::base(w26), loom::command::base(b26), \
+        chunk_i); \
+  } \
+  auto w27 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.3.conv.weight"); \
+  auto b27 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.3.conv.bias"); \
+  { \
+    int chunk_i = 4; \
+    loom::kernel::launch<tts_base_res_d4_add>( \
+        work, streams, loom::command::base(w27), loom::command::base(b27), \
+        chunk_i); \
+  } \
+  auto w28 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.4.conv.weight"); \
+  auto b28 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.4.conv.bias"); \
+  { \
+    int chunk_i = 5; \
+    loom::kernel::launch<tts_base_res_d4_add>( \
+        work, streams, loom::command::base(w28), loom::command::base(b28), \
+        chunk_i); \
+  } \
+  auto w29 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.5.conv.weight"); \
+  auto b29 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.5.conv.bias"); \
+  { \
+    int chunk_i = 6; \
+    loom::kernel::launch<tts_base_res_d4_add>( \
+        work, streams, loom::command::base(w29), loom::command::base(b29), \
+        chunk_i); \
+  } \
+  auto w30 = loom::command::parameter<loom::type::shape<64, 64, 3>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.6.conv.weight"); \
+  auto b30 = loom::command::parameter<loom::type::shape<64>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.res2net_block.blocks.6.conv.bias"); \
+  { \
+    int chunk_i = 7; \
+    loom::kernel::launch<tts_base_res_d4_add>( \
+        work, streams, loom::command::base(w30), loom::command::base(b30), \
+        chunk_i); \
+  } \
+  auto w31 = loom::command::parameter<loom::type::shape<512, 512, 1>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.tdnn2.conv.weight"); \
+  auto b31 = loom::command::parameter<loom::type::shape<512>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.tdnn2.conv.bias"); \
+  loom::kernel::launch<tts_base_pw512>( \
+      work, streams, loom::command::base(w31), loom::command::base(b31), \
+      Offset{kBaseTmpBOffset}, Offset{kBaseTmpAOffset}); \
+  loom::kernel::launch<tts_base_se_mean>(work, streams); \
+  auto w32 = loom::command::parameter<loom::type::shape<128, 512, 1>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.se_block.conv1.weight"); \
+  auto b32 = loom::command::parameter<loom::type::shape<128>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.se_block.conv1.bias"); \
+  loom::kernel::launch<tts_base_se_fc1>( \
+      work, streams, loom::command::base(w32), loom::command::base(b32)); \
+  auto w33 = loom::command::parameter<loom::type::shape<512, 128, 1>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.se_block.conv2.weight"); \
+  auto b33 = loom::command::parameter<loom::type::shape<512>, const BFloat>( \
+      parameters, "speaker_encoder.blocks.3.se_block.conv2.bias"); \
+  loom::kernel::launch<tts_base_se_fc2>( \
+      work, streams, loom::command::base(w33), loom::command::base(b33)); \
+  loom::kernel::launch<tts_base_se_combine>( \
+      work, streams, Offset{kBaseX2Offset}, Offset{kBaseX3Offset}); \
+  auto w34 = loom::command::parameter<loom::type::shape<1536, 1536, 1>, const BFloat>( \
+      parameters, "speaker_encoder.mfa.conv.weight"); \
+  auto b34 = loom::command::parameter<loom::type::shape<1536>, const BFloat>( \
+      parameters, "speaker_encoder.mfa.conv.bias"); \
+  loom::kernel::launch<tts_base_mfa>( \
+      work, streams, loom::command::base(w34), loom::command::base(b34)); \
+  loom::kernel::launch<tts_base_asp_stats>(work, streams); \
+  auto w35 = loom::command::parameter<loom::type::shape<128, 4608, 1>, const BFloat>( \
+      parameters, "speaker_encoder.asp.tdnn.conv.weight"); \
+  auto b35 = loom::command::parameter<loom::type::shape<128>, const BFloat>( \
+      parameters, "speaker_encoder.asp.tdnn.conv.bias"); \
+  loom::kernel::launch<tts_base_asp_tdnn>( \
+      work, streams, loom::command::base(w35), loom::command::base(b35)); \
+  auto w36 = loom::command::parameter<loom::type::shape<1536, 128, 1>, const BFloat>( \
+      parameters, "speaker_encoder.asp.conv.weight"); \
+  auto b36 = loom::command::parameter<loom::type::shape<1536>, const BFloat>( \
+      parameters, "speaker_encoder.asp.conv.bias"); \
+  loom::kernel::launch<tts_base_asp_conv>( \
+      work, streams, loom::command::base(w36), loom::command::base(b36), Offset{kBaseAspTdnnOffset}, Offset{kBaseAspAttnOffset}); \
+  loom::kernel::launch<tts_base_asp_softmax>(work, streams); \
+  loom::kernel::launch<tts_base_asp_pool>(work, streams); \
+  auto w37 = loom::command::parameter<loom::type::shape<FC_DIM, 3072, 1>, const BFloat>( \
+      parameters, "speaker_encoder.fc.weight"); \
+  auto b37 = loom::command::parameter<loom::type::shape<FC_DIM>, const BFloat>( \
+      parameters, "speaker_encoder.fc.bias"); \
+  loom::kernel::launch<FC_KERNEL>( \
+      work, streams, loom::command::base(w37), loom::command::base(b37), \
+      conditioning); \
 }
+
+TTS_DEFINE_BASE_UPLOAD_CMD(qwen_tts_voice_upload_base, 2048, tts_base_fc)
 
 // --- Load-time F32 codec conv weight packing command programs ------------
 //

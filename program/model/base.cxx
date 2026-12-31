@@ -834,30 +834,27 @@ void tts_base_asp_pool(loom::type::buffer<unsigned char> work,
   }
 }
 
-[[loom::kernel(config_tts_base), loom::symbol("tts_base_fc")]]
-void tts_base_fc(loom::type::buffer<unsigned char> work,
-                 loom::type::buffer<unsigned char> streams,
-                 loom::type::buffer<const BFloat> weight,
-                 loom::type::buffer<const BFloat> bias,
-                 loom::type::buffer<unsigned char> conditioning) {
-  Offset row = base_stream_row(work);
-  auto pooled = loom::buffer::view<3072>(
-      loom::buffer::cast<const BFloat>(streams), row + Offset{kBasePooledOffset},
-      {});
-  auto wv = loom::buffer::view<2048, 3072, 1>(weight, {});
-  auto bv = loom::buffer::view<2048>(bias, {});
-  int slot_i = work_word(work, kWorkExtra);
-  loom::assume(loom::predicate::range(slot_i, 0, 15));
-  Index slot = loom::index::cast(slot_i);
-  auto out = loom::buffer::view<2048>(
+template <long long OutDim>
+[[loom::inline]] void tts_base_fc_body(
+    loom::type::buffer<const BFloat> pooled_buf,
+    Offset pooled_offset,
+    Index slot,
+    loom::type::buffer<const BFloat> weight,
+    loom::type::buffer<const BFloat> bias,
+    loom::type::buffer<unsigned char> conditioning) {
+  auto pooled = loom::buffer::view<3072>(pooled_buf, pooled_offset, {});
+  auto wv = loom::buffer::view<OutDim, 3072, 1>(weight, {});
+  auto bv = loom::buffer::view<OutDim>(bias, {});
+  loom::assume(loom::predicate::range(slot, 0, 15));
+  auto out = loom::buffer::view<OutDim>(
       loom::buffer::cast<BFloat>(conditioning),
       loom::index::scale(slot, Offset{8192}), {});
   Index task_stride = static_cast<Index>(loom::kernel::workgroup::count.x);
   Index lane = static_cast<Index>(loom::kernel::workitem::id.x);
   Index lanes = static_cast<Index>(loom::kernel::workgroup::size.x);
   for (Index co = static_cast<Index>(loom::kernel::workgroup::id.x);
-       co < Index{2048}; co = co + task_stride) {
-    loom::assume(loom::predicate::range(co, 0, 2047));
+       co < Index{OutDim}; co = co + task_stride) {
+    loom::assume(loom::predicate::range(co, 0, OutDim - 1));
     float partial = 0.0f;
     for (Index ci = lane; ci < Index{3072}; ci = ci + lanes) {
       loom::assume(loom::predicate::range(ci, 0, 3071));
@@ -871,4 +868,34 @@ void tts_base_fc(loom::type::buffer<unsigned char> work,
       loom::view::store(static_cast<BFloat>(y), out, co);
     }
   }
+}
+
+[[loom::kernel(config_tts_base), loom::symbol("tts_base_fc")]]
+void tts_base_fc(loom::type::buffer<unsigned char> work,
+                 loom::type::buffer<unsigned char> streams,
+                 loom::type::buffer<const BFloat> weight,
+                 loom::type::buffer<const BFloat> bias,
+                 loom::type::buffer<unsigned char> conditioning) {
+  Offset row = base_stream_row(work);
+  int slot_i = work_word(work, kWorkExtra);
+  loom::assume(loom::predicate::range(slot_i, 0, 15));
+  tts_base_fc_body<2048>(
+      loom::buffer::cast<const BFloat>(streams),
+      row + Offset{kBasePooledOffset}, loom::index::cast(slot_i),
+      weight, bias, conditioning);
+}
+
+[[loom::kernel(config_tts_base), loom::symbol("tts_base_fc_06b")]]
+void tts_base_fc_06b(loom::type::buffer<unsigned char> work,
+                     loom::type::buffer<unsigned char> streams,
+                     loom::type::buffer<const BFloat> weight,
+                     loom::type::buffer<const BFloat> bias,
+                     loom::type::buffer<unsigned char> conditioning) {
+  Offset row = base_stream_row(work);
+  int slot_i = work_word(work, kWorkExtra);
+  loom::assume(loom::predicate::range(slot_i, 0, 15));
+  tts_base_fc_body<1024>(
+      loom::buffer::cast<const BFloat>(streams),
+      row + Offset{kBasePooledOffset}, loom::index::cast(slot_i),
+      weight, bias, conditioning);
 }

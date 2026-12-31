@@ -22,7 +22,7 @@ using Offset = loom::type::offset;
   loom::where(loom::predicate::range(0, 2))]]
 extern const Index tts_variant_type;
 
-// 0 = 1.7B (validated), 1 = 0.6B (follow-up).
+// 0 = 1.7B (validated), 1 = 0.6B (validated for custom_voice and base).
 [[loom::config("tts.model_size"),
   loom::where(loom::predicate::range(0, 1))]]
 extern const Index tts_model_size;

@@ -52,6 +52,8 @@ kernel.decl @test_smallm_bias_silu_ref(%tokens: index) launch(%input: buffer, %w
 
 kernel.decl @qwen_tts_lin_q() launch(%work: buffer, %input: buffer, %weight: buffer, %bias: buffer, %aux: buffer, %output: buffer, %tok: i32)
 kernel.decl @test_init_work_pos() launch(%work: buffer, %pos: i32)
+kernel.decl @test_base_fc_06b_prod() launch(%pooled: buffer, %weight: buffer, %bias: buffer, %conditioning: buffer, %slot: i32)
+kernel.decl @test_base_fc_06b_ref() launch(%pooled: buffer, %weight: buffer, %bias: buffer, %conditioning: buffer, %slot: i32)
 kernel.decl @qwen_tts_dec_rmsnorm() launch(%work: buffer, %input: buffer, %weight: buffer, %output: buffer, %token_arg: i32)
 kernel.decl @qwen_tts_pred_rmsnorm() launch(%work: buffer, %input: buffer, %weight: buffer, %output: buffer, %token_arg: i32)
 kernel.decl @qwen_tts_dec_rmsnorm_m1() launch(%input: buffer, %weight: buffer, %output: buffer)
@@ -991,5 +993,27 @@ check.case public @pass7_m2_predictor_gemvs_and_mtiles2_prefill {
   kernel.launch @test_gemv_2048x2048_ref[%t24](%x24, %w2048, %x24, %y24_ref, %t24) : [index](tensor<24x2048xbf16>, tensor<2048x2048xbf16>, tensor<24x2048xbf16>, tensor<24x2048xbf16>, index)
   kernel.launch @qwen_tts_lin_q[](%work, %x24, %w2048, %w2048, %x24, %y24_prod, %tok24) : [](tensor<64xi8>, tensor<24x2048xbf16>, tensor<2048x2048xbf16>, tensor<2048x2048xbf16>, tensor<24x2048xbf16>, tensor<24x2048xbf16>, i32)
   check.expect.approximate actual(%y24_prod) expected(%y24_ref) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<24x2048xbf16>, tensor<24x2048xbf16>
+  check.return
+}
+
+check.case public @base_fc_06b_slot_and_guard {
+  %pooled = check.generate.fill value(0.0) : tensor<3072xbf16>
+  %weight = check.generate.fill value(0.0) : tensor<1024x3072xbf16>
+  %bias = check.generate.fill value(0.0) : tensor<1024xbf16>
+  %cond_prod = check.generate.fill value(3.5) : tensor<8192xbf16>
+  %cond_ref = check.generate.fill value(3.5) : tensor<8192xbf16>
+  %n3072 = check.literal value(3072) : index
+  %n1024 = check.literal value(1024) : index
+  %n3m = check.literal value(3145728) : index
+  %slot1 = check.literal value(1) : i32
+  %s1 = check.literal value(17) : i32
+  %s2 = check.literal value(31) : i32
+  %s3 = check.literal value(47) : i32
+  kernel.launch @test_fill_pseudo_bf16[%n3072](%pooled, %n3072, %s1) : [index](tensor<3072xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%n3m](%weight, %n3m, %s2) : [index](tensor<1024x3072xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%n1024](%bias, %n1024, %s3) : [index](tensor<1024xbf16>, index, i32)
+  kernel.launch @test_base_fc_06b_prod[](%pooled, %weight, %bias, %cond_prod, %slot1) : [](tensor<3072xbf16>, tensor<1024x3072xbf16>, tensor<1024xbf16>, tensor<8192xbf16>, i32)
+  kernel.launch @test_base_fc_06b_ref[](%pooled, %weight, %bias, %cond_ref, %slot1) : [](tensor<3072xbf16>, tensor<1024x3072xbf16>, tensor<1024xbf16>, tensor<8192xbf16>, i32)
+  check.expect.approximate actual(%cond_prod) expected(%cond_ref) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<8192xbf16>, tensor<8192xbf16>
   check.return
 }

@@ -120,7 +120,7 @@ def save_wav(path, raw):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:18080")
-    parser.add_argument("--preset", choices=["custom", "custom-0.6b", "voicedesign", "base"],
+    parser.add_argument("--preset", choices=["custom", "custom-0.6b", "voicedesign", "base", "base-0.6b"],
                         default="custom")
     parser.add_argument("--ref-wav", default=str(ROOT / "voice" / "base" / "reference.wav"))
     parser.add_argument("--wav-out", default="")

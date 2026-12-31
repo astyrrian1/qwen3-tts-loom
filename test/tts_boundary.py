@@ -129,7 +129,7 @@ def cancel_request(url, text, voice, instructions=""):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:18080")
-    parser.add_argument("--preset", choices=["custom", "custom-0.6b", "voicedesign", "base"],
+    parser.add_argument("--preset", choices=["custom", "custom-0.6b", "voicedesign", "base", "base-0.6b"],
                         default="custom")
     parser.add_argument("--ref-wav", default=str(ROOT / "voice" / "base" / "reference.wav"))
     parser.add_argument("--long", action="store_true",
@@ -183,7 +183,7 @@ def main():
         status, _, raw = synth(url, "Hello.", voice, "")
         assert status == 400, (status, raw[:200])
         print("PASS VoiceDesign rejects empty description")
-    if args.preset == "base":
+    if args.preset in ("base", "base-0.6b"):
         status, _, raw = synth(url, "Hello.", voice, "Be cheerful.")
         assert status == 400, (status, raw[:200])
         print("PASS Base rejects tag-style instructions")
@@ -232,7 +232,7 @@ def main():
     print(f"PASS mid-stream disconnect after {elapsed*1000:.0f} ms "
           f"({got} bytes read) and recovery")
 
-    if args.preset == "base" and args.voices_capacity:
+    if args.preset in ("base", "base-0.6b") and args.voices_capacity:
         with tempfile.TemporaryDirectory() as directory:
             tiny = pathlib.Path(directory) / "tiny.wav"
             # Minimal accepted reference length for ECAPA upload.
@@ -276,7 +276,7 @@ def main():
             print("PASS voice slot removal/reuse")
 
     # Oversized upload should fail cleanly if Base.
-    if args.preset == "base":
+    if args.preset in ("base", "base-0.6b"):
         with tempfile.TemporaryDirectory() as directory:
             too_long = pathlib.Path(directory) / "long.wav"
             # >20 s reference must be rejected by the upload program.

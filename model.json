@@ -4,7 +4,7 @@
   "model": {
     "id": "Qwen/Qwen3-TTS-12Hz-1.7B",
     "name": "Qwen3-TTS-12Hz 1.7B",
-    "description": "Qwen3-TTS-12Hz speech generation (1.7B CustomVoice, VoiceDesign, and Base voice cloning, plus 0.6B CustomVoice) on the Loom speech service ABI 2.",
+    "description": "Qwen3-TTS-12Hz speech generation (1.7B CustomVoice, VoiceDesign, and Base voice cloning, plus 0.6B CustomVoice and Base voice cloning) on the Loom speech service ABI 2.",
     "origin": {
       "kind": "hf",
       "repository": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
@@ -37,6 +37,11 @@
       "kind": "hf",
       "repository": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
       "revision": "85e237c12c027371202489a0ec509ded67b5e4b5"
+    },
+    "checkpoint_base_06b": {
+      "kind": "hf",
+      "repository": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+      "revision": "5d83992436eae1d760afd27aff78a71d676296fc"
     }
   },
   "programs": {
@@ -429,6 +434,56 @@
           }
         }
       }
+    },
+    "base-0.6b": {
+      "description": "Qwen3-TTS-12Hz-0.6B-Base BF16 checkpoint; ABI 2 reference-audio uploads run the ECAPA-TDNN speaker encoder (1024-dim output) for x-vector voice cloning.",
+      "services": {
+        "speech": {
+          "programs": [
+            "source"
+          ],
+          "config": {
+            "tts.variant_type": 2,
+            "tts.model_size": 1
+          },
+          "parameters": {
+            "model": {
+              "files": [
+                {
+                  "path": "parameter_06b_base/model.safetensors",
+                  "origin": "@checkpoint_base_06b/model.safetensors",
+                  "format": "safetensors"
+                },
+                {
+                  "path": "parameter_06b_base/speech_tokenizer.safetensors",
+                  "origin": "@checkpoint_base_06b/speech_tokenizer/model.safetensors",
+                  "format": "safetensors"
+                }
+              ]
+            }
+          },
+          "tokenizers": {
+            "text": {
+              "path": "tokenizer.json",
+              "origin": {
+                "kind": "hf",
+                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
+                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
+                "path": "tokenizer.json"
+              },
+              "format": "huggingface-json"
+            }
+          },
+          "voices": {
+            "reference": {
+              "file": {
+                "path": "voice/base/reference.wav"
+              },
+              "content_type": "audio/wav"
+            }
+          }
+        }
+      }
     }
   },
   "presets": {
@@ -513,6 +568,26 @@
       },
       "workload": {
         "description": "English companion-style utterance with a stock CustomVoice timbre and style instruction."
+      }
+    },
+    "base-0.6b": {
+      "service": "speech",
+      "variant": "base-0.6b",
+      "programs": "source",
+      "execution": {
+        "pending_requests": 4
+      },
+      "memory": {
+        "weights_bytes": 2511637364,
+        "workload": "Original BF16 talker + speaker-encoder and F32 speech-tokenizer parameters; request rows, KV caches, decode workspace, and upload scratch excluded."
+      },
+      "request": {
+        "input": "Yeah, sure, that'll definitely work.",
+        "voice": "reference",
+        "response_format": "pcm"
+      },
+      "workload": {
+        "description": "English companion-style utterance cloned from the registered Base reference recording (x-vector mode; ABI 2 upload carries audio only)."
       }
     }
   }

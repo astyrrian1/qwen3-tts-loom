@@ -51,8 +51,11 @@ SpeechPrepareValue speech_prepare_v2(ConstBytes directory,
       loom::buffer::root(loom::buffer::constant("qwen_tts_decode"));
   ConstBytes upload_root =
       loom::buffer::root(loom::buffer::constant("qwen_tts_voice_upload"));
-  ConstBytes upload_base_root =
-      loom::buffer::root(loom::buffer::constant("qwen_tts_voice_upload_base"));
+  ConstBytes upload_base_root = model_size == 1
+      ? loom::buffer::root(
+            loom::buffer::constant("qwen_tts_voice_upload_base_06b"))
+      : loom::buffer::root(
+            loom::buffer::constant("qwen_tts_voice_upload_base"));
   int prefill_stage = stage(prefill_root, 0);
   int predictor_stage = stage(predictor_root, 1);
   int talker_stage = stage(talker_root, 2);

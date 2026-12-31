@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile report sweep for Qwen3-TTS kernels, control roots (m0/m1), and command links."""
+"""Compile report sweep for Qwen3-TTS kernels, control roots (m0/m1 x v0/v2), and command links."""
 
 import argparse
 import concurrent.futures
@@ -87,15 +87,17 @@ def main():
     ]
     if not args.skip_control:
         for model_size in (0, 1):
-            tag = f"core_m{model_size}"
-            for root, src in control_roots:
-                jobs.append(("control", root, "vm:core", tag,
-                             f"{root}_m{model_size}", src, model_size))
+            for variant_type in (0, 2):
+                tag = f"core_m{model_size}_v{variant_type}"
+                for root, src in control_roots:
+                    jobs.append(("control", root, "vm:core", tag,
+                                 f"{root}_m{model_size}_v{variant_type}",
+                                 src, (model_size, variant_type)))
         for root in command_roots:
             jobs.append(("command", root, "link", "link", root, "commands", None))
 
     def execute(job):
-        kind, root, target, tag, stem, src_name, model_size = job
+        kind, root, target, tag, stem, src_name, cfg = job
         src = imported[src_name]
         if kind == "kernel":
             extra = []
@@ -108,7 +110,8 @@ def main():
                    f"--output={artifact}", "--compile-report=summary",
                    f"--compile-report-output={report}", *extra]
         elif kind == "control":
-            extra = ["--config=tts.variant_type=0",
+            model_size, variant_type = cfg
+            extra = [f"--config=tts.variant_type={variant_type}",
                      f"--config=tts.model_size={model_size}"]
             report = out / "control" / f"{stem}.json"
             artifact = out / "control" / f"{stem}.out"

@@ -1035,3 +1035,8 @@ void qwen_tts_talker_06b(
       work, streams, talker_codec_embed_base,
       loom::buffer::cast<const unsigned char>(output));
 }
+
+// --- Voice upload stage (0.6B Base ECAPA-TDNN, 1024-dim output) ----------
+
+TTS_DEFINE_BASE_UPLOAD_CMD(qwen_tts_voice_upload_base_06b, 1024,
+                           tts_base_fc_06b)

@@ -1,6 +1,7 @@
 # Local artifacts and checkpoint/weight files are never tracked.
 /parameter/
 /parameter_06b/
+/parameter_06b_base/
 /models/
 /checkpoints/
 /asset/
