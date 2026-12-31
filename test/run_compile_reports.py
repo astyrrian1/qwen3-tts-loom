@@ -110,9 +110,9 @@ def main():
                    f"--output={artifact}", "--compile-report=summary",
                    f"--compile-report-output={report}", *extra]
         elif kind == "control":
-            model_size, variant_type = cfg
             extra = [f"--config=tts.variant_type={variant_type}",
-                     f"--config=tts.model_size={model_size}"]
+                     f"--config=tts.model_size={model_size}",
+                     "--config=tts.decode_first_frames=2"]
             report = out / "control" / f"{stem}.json"
             artifact = out / "control" / f"{stem}.out"
             report.parent.mkdir(parents=True, exist_ok=True)

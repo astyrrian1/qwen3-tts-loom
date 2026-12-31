@@ -27,6 +27,11 @@ extern const Index tts_variant_type;
   loom::where(loom::predicate::range(0, 1))]]
 extern const Index tts_model_size;
 
+// First-chunk frame count for streaming decode (1..kDecodeChunkFrames).
+[[loom::config("tts.decode_first_frames"),
+  loom::where(loom::predicate::range(1, 16))]]
+extern const Index tts_decode_first_frames;
+
 // --- Talker geometry (1.7B) ---------------------------------------------
 
 inline constexpr long long kSampleRate = 24000;
@@ -217,7 +222,7 @@ inline constexpr int kStageDecode = 2;
 inline constexpr int kStageVoiceUpload = 3;
 
 // Decode streaming geometry.
-inline constexpr long long kDecodeFirstFrames = 4;
+inline constexpr long long kDecodeFirstFrames = 2;
 inline constexpr long long kDecodeChunkFrames = 16;
 inline constexpr long long kDecodeLeftContext = 72;
 inline constexpr long long kDecodeMaxWindow = 88;
