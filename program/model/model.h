@@ -31,9 +31,9 @@ extern const Index tts_model_size;
 [[loom::config("tts.decode_first_frames"),
   loom::where(loom::predicate::range(1, 16))]]
 extern const Index tts_decode_first_frames;
-// 0 = BF16 (default), 1 = planar Q8-32 (i8 + f16), 2 = Talker 1.7B planar Q4_1-32 + Predictor/head Q8-32.
+// 0 = BF16 (default), 1 = planar Q8-32 (i8 + f16), 2 = Talker 1.7B planar Q4_1-32 + Predictor/head Q8-32, 3 = Q4_1-32 + Q8-32 + FP16 Code2Wav heavy conv/pwconv.
 [[loom::config("tts.weight_quant"),
-  loom::where(loom::predicate::range(0, 2))]]
+  loom::where(loom::predicate::range(0, 3))]]
 extern const Index tts_weight_quant;
 
 constexpr long long q8_tensor_bytes(long long rows, long long cols) {

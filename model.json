@@ -139,6 +139,55 @@
           ]
         }
       ]
+    },
+    "source_q4_c16": {
+      "directory": "program/model",
+      "inputs": [
+        {
+          "path": "program/service/speech/prepare.cxx",
+          "format": "cxx",
+          "data": [
+            "program/service/speech/service.h",
+            "program/model/model.h",
+            "program/model/weights.loom",
+            "program/model/weights_q4_c16.loom"
+          ]
+        },
+        {
+          "path": "program/service/speech/control.cxx",
+          "format": "cxx",
+          "data": [
+            "program/service/speech/service.h",
+            "program/model/model.h"
+          ]
+        }
+      ],
+      "libraries": [
+        "program/model/vector_math.loom",
+        {
+          "path": "program/model/config.cxx",
+          "format": "cxx",
+          "data": [
+            "program/model/model.h"
+          ]
+        },
+        {
+          "path": "program/model/commands_q4_c16.cxx",
+          "format": "cxx",
+          "data": [
+            "program/model/talker.cxx",
+            "program/model/prefill.cxx",
+            "program/model/linear.cxx",
+            "program/model/model_math.h",
+            "program/model/model.h",
+            "program/model/base.cxx",
+            "program/model/commands_06b.cxx",
+            "program/model/q4.cxx",
+            "program/model/codec.cxx",
+            "program/model/commands_q4.cxx"
+          ]
+        }
+      ]
     }
   },
   "services": {
@@ -1019,6 +1068,57 @@
           }
         }
       }
+    },
+    "base-q4-c16": {
+      "description": "Qwen3-TTS-12Hz-1.7B-Base with load-time planar Q4_1-32 Talker 28L linear weights, Q8-32 Predictor/codec_head, and opt-in FP16 Code2Wav heavy conv/pwconv weights (FP32 accumulation & SnakeBeta math).",
+      "services": {
+        "speech": {
+          "programs": [
+            "source_q4_c16"
+          ],
+          "config": {
+            "tts.variant_type": 2,
+            "tts.model_size": 0,
+            "tts.weight_quant": 3
+          },
+          "parameters": {
+            "model": {
+              "files": [
+                {
+                  "path": "parameter/model.safetensors",
+                  "origin": "@checkpoint_base/model.safetensors",
+                  "format": "safetensors"
+                },
+                {
+                  "path": "parameter/speech_tokenizer.safetensors",
+                  "origin": "@checkpoint_base/speech_tokenizer/model.safetensors",
+                  "format": "safetensors"
+                }
+              ]
+            }
+          },
+          "tokenizers": {
+            "text": {
+              "path": "tokenizer.json",
+              "origin": {
+                "kind": "hf",
+                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
+                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
+                "path": "tokenizer.json"
+              },
+              "format": "huggingface-json"
+            }
+          },
+          "voices": {
+            "reference": {
+              "file": {
+                "path": "voice/base/reference.wav"
+              },
+              "content_type": "audio/wav"
+            }
+          }
+        }
+      }
     }
   },
   "presets": {
@@ -1246,6 +1346,26 @@
       },
       "workload": {
         "description": "English companion-style utterance with a stock CustomVoice timbre and style instruction."
+      }
+    },
+    "base-q4-c16": {
+      "service": "speech",
+      "variant": "base-q4-c16",
+      "programs": "source_q4_c16",
+      "execution": {
+        "pending_requests": 4
+      },
+      "memory": {
+        "weights_bytes": 2348820612,
+        "workload": "Load-time planar Q4_1-32 Talker 28L linear weights, Q8-32 Code Predictor 5L + codec_head, BF16 embeddings/norms/speaker-encoder, and FP16 Code2Wav heavy conv/pwconv weights (~135.3 MiB saved vs F32); request rows, KV caches, decode workspace, and upload scratch excluded."
+      },
+      "request": {
+        "input": "Yeah, sure, that'll definitely work.",
+        "voice": "reference",
+        "response_format": "pcm"
+      },
+      "workload": {
+        "description": "English companion-style utterance cloned from the registered Base reference recording (x-vector mode; ABI 2 upload carries audio only)."
       }
     }
   }

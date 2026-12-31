@@ -19,5 +19,5 @@ const Index tts_model_size{0};
 const Index tts_decode_first_frames{kDecodeFirstFrames};
 
 [[loom::config("tts.weight_quant"),
-  loom::where(loom::predicate::range(0, 2))]]
+  loom::where(loom::predicate::range(0, 3))]]
 const Index tts_weight_quant{0};

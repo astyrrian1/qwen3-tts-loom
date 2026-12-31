@@ -913,13 +913,21 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_slice_rows>(
       work, loom::buffer::cast<const float>(t_out), t_out_red);
 
-  auto up0_w = loom::command::parameter<loom::type::shape<1024, 1024, 2>, const float>(
-      parameters, "decoder.upsample.0.0.conv.weight");
   auto up0_b = loom::command::parameter<loom::type::shape<1024>, const float>(
       parameters, "decoder.upsample.0.0.conv.bias");
+#ifdef TTS_CODEC_F16
+  auto up0_w = loom::command::parameter<loom::type::shape<1024, 1024, 2>, const Half>(
+      parameters, "decoder.upsample.0.0.conv.weight");
+  loom::kernel::launch<tts_codec_up0_f16w>(
+      work, loom::buffer::cast<const float>(t_out_red),
+      loom::command::base(up0_w), loom::command::base(up0_b), u_res);
+#else
+  auto up0_w = loom::command::parameter<loom::type::shape<1024, 1024, 2>, const float>(
+      parameters, "decoder.upsample.0.0.conv.weight");
   loom::kernel::launch<tts_codec_up0>(
       work, loom::buffer::cast<const float>(t_out_red),
       loom::command::base(up0_w), loom::command::base(up0_b), u_res);
+#endif
   auto cn0_dw_w = loom::command::parameter<loom::type::shape<1024, 1, 7>, const float>(
       parameters, "decoder.upsample.0.1.dwconv.conv.weight");
   auto cn0_dw_b = loom::command::parameter<loom::type::shape<1024>, const float>(
@@ -928,12 +936,8 @@ void qwen_tts_decode(
       parameters, "decoder.upsample.0.1.norm.weight");
   auto cn0_nb = loom::command::parameter<loom::type::shape<1024>, const float>(
       parameters, "decoder.upsample.0.1.norm.bias");
-  auto cn0_pw1w = loom::command::parameter<loom::type::shape<4096, 1024>, const float>(
-      parameters, "decoder.upsample.0.1.pwconv1.weight");
   auto cn0_pw1b = loom::command::parameter<loom::type::shape<4096>, const float>(
       parameters, "decoder.upsample.0.1.pwconv1.bias");
-  auto cn0_pw2w = loom::command::parameter<loom::type::shape<1024, 4096>, const float>(
-      parameters, "decoder.upsample.0.1.pwconv2.weight");
   auto cn0_pw2b = loom::command::parameter<loom::type::shape<1024>, const float>(
       parameters, "decoder.upsample.0.1.pwconv2.bias");
   auto cn0_gamma = loom::command::parameter<loom::type::shape<1024>, const float>(
@@ -944,6 +948,24 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_cn2_layernorm>(
       work, loom::buffer::cast<const float>(u_a),
       loom::command::base(cn0_nw), loom::command::base(cn0_nb), u_b);
+#ifdef TTS_CODEC_F16
+  auto cn0_pw1w = loom::command::parameter<loom::type::shape<4096, 1024>, const Half>(
+      parameters, "decoder.upsample.0.1.pwconv1.weight");
+  auto cn0_pw2w = loom::command::parameter<loom::type::shape<1024, 4096>, const Half>(
+      parameters, "decoder.upsample.0.1.pwconv2.weight");
+  loom::kernel::launch<tts_codec_cn2_pw1_f16w>(
+      work, loom::buffer::cast<const float>(u_b),
+      loom::command::base(cn0_pw1w), loom::command::base(cn0_pw1b), u_pw);
+  loom::kernel::launch<tts_codec_cn2_pw2_add_f16w>(
+      work, loom::buffer::cast<const float>(u_pw),
+      loom::command::base(cn0_pw2w), loom::command::base(cn0_pw2b),
+      loom::buffer::cast<const float>(u_res), loom::command::base(cn0_gamma),
+      u_b);
+#else
+  auto cn0_pw1w = loom::command::parameter<loom::type::shape<4096, 1024>, const float>(
+      parameters, "decoder.upsample.0.1.pwconv1.weight");
+  auto cn0_pw2w = loom::command::parameter<loom::type::shape<1024, 4096>, const float>(
+      parameters, "decoder.upsample.0.1.pwconv2.weight");
   loom::kernel::launch<tts_codec_cn2_pw1>(
       work, loom::buffer::cast<const float>(u_b),
       loom::command::base(cn0_pw1w), loom::command::base(cn0_pw1b), u_pw);
@@ -952,14 +974,23 @@ void qwen_tts_decode(
       loom::command::base(cn0_pw2w), loom::command::base(cn0_pw2b),
       loom::buffer::cast<const float>(u_res), loom::command::base(cn0_gamma),
       u_b);
+#endif
 
-  auto up1_w = loom::command::parameter<loom::type::shape<1024, 1024, 2>, const float>(
-      parameters, "decoder.upsample.1.0.conv.weight");
   auto up1_b = loom::command::parameter<loom::type::shape<1024>, const float>(
       parameters, "decoder.upsample.1.0.conv.bias");
+#ifdef TTS_CODEC_F16
+  auto up1_w = loom::command::parameter<loom::type::shape<1024, 1024, 2>, const Half>(
+      parameters, "decoder.upsample.1.0.conv.weight");
+  loom::kernel::launch<tts_codec_up1_f16w>(
+      work, loom::buffer::cast<const float>(u_b),
+      loom::command::base(up1_w), loom::command::base(up1_b), u_res);
+#else
+  auto up1_w = loom::command::parameter<loom::type::shape<1024, 1024, 2>, const float>(
+      parameters, "decoder.upsample.1.0.conv.weight");
   loom::kernel::launch<tts_codec_up1>(
       work, loom::buffer::cast<const float>(u_b),
       loom::command::base(up1_w), loom::command::base(up1_b), u_res);
+#endif
   auto cn1_dw_w = loom::command::parameter<loom::type::shape<1024, 1, 7>, const float>(
       parameters, "decoder.upsample.1.1.dwconv.conv.weight");
   auto cn1_dw_b = loom::command::parameter<loom::type::shape<1024>, const float>(
@@ -968,12 +999,8 @@ void qwen_tts_decode(
       parameters, "decoder.upsample.1.1.norm.weight");
   auto cn1_nb = loom::command::parameter<loom::type::shape<1024>, const float>(
       parameters, "decoder.upsample.1.1.norm.bias");
-  auto cn1_pw1w = loom::command::parameter<loom::type::shape<4096, 1024>, const float>(
-      parameters, "decoder.upsample.1.1.pwconv1.weight");
   auto cn1_pw1b = loom::command::parameter<loom::type::shape<4096>, const float>(
       parameters, "decoder.upsample.1.1.pwconv1.bias");
-  auto cn1_pw2w = loom::command::parameter<loom::type::shape<1024, 4096>, const float>(
-      parameters, "decoder.upsample.1.1.pwconv2.weight");
   auto cn1_pw2b = loom::command::parameter<loom::type::shape<1024>, const float>(
       parameters, "decoder.upsample.1.1.pwconv2.bias");
   auto cn1_gamma = loom::command::parameter<loom::type::shape<1024>, const float>(
@@ -984,6 +1011,24 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_layernorm>(
       work, loom::buffer::cast<const float>(u_a),
       loom::command::base(cn1_nw), loom::command::base(cn1_nb), u_b);
+#ifdef TTS_CODEC_F16
+  auto cn1_pw1w = loom::command::parameter<loom::type::shape<4096, 1024>, const Half>(
+      parameters, "decoder.upsample.1.1.pwconv1.weight");
+  auto cn1_pw2w = loom::command::parameter<loom::type::shape<1024, 4096>, const Half>(
+      parameters, "decoder.upsample.1.1.pwconv2.weight");
+  loom::kernel::launch<tts_codec_cn_pw1_f16w>(
+      work, loom::buffer::cast<const float>(u_b),
+      loom::command::base(cn1_pw1w), loom::command::base(cn1_pw1b), u_pw);
+  loom::kernel::launch<tts_codec_cn_pw2_add_f16w>(
+      work, loom::buffer::cast<const float>(u_pw),
+      loom::command::base(cn1_pw2w), loom::command::base(cn1_pw2b),
+      loom::buffer::cast<const float>(u_res), loom::command::base(cn1_gamma),
+      u_b);
+#else
+  auto cn1_pw1w = loom::command::parameter<loom::type::shape<4096, 1024>, const float>(
+      parameters, "decoder.upsample.1.1.pwconv1.weight");
+  auto cn1_pw2w = loom::command::parameter<loom::type::shape<1024, 4096>, const float>(
+      parameters, "decoder.upsample.1.1.pwconv2.weight");
   loom::kernel::launch<tts_codec_cn_pw1>(
       work, loom::buffer::cast<const float>(u_b),
       loom::command::base(cn1_pw1w), loom::command::base(cn1_pw1b), u_pw);
@@ -992,35 +1037,51 @@ void qwen_tts_decode(
       loom::command::base(cn1_pw2w), loom::command::base(cn1_pw2b),
       loom::buffer::cast<const float>(u_res), loom::command::base(cn1_gamma),
       u_b);
+#endif
 
   auto b1_s0a = loom::command::parameter<loom::type::shape<1536>, const float>(
       parameters, "decoder.decoder.1.block.0.alpha");
   auto b1_s0b = loom::command::parameter<loom::type::shape<1536>, const float>(
       parameters, "decoder.decoder.1.block.0.beta");
-  auto dec0_w = loom::command::parameter<loom::type::shape<1536, 1024, 7>, const float>(
-      parameters, "decoder.decoder.0.conv.weight");
   auto dec0_b = loom::command::parameter<loom::type::shape<1536>, const float>(
       parameters, "decoder.decoder.0.conv.bias");
+#ifdef TTS_CODEC_F16
+  auto dec0_w = loom::command::parameter<loom::type::shape<1536, 1024, 7>, const Half>(
+      parameters, "decoder.decoder.0.conv.weight");
+  loom::kernel::launch<tts_codec_dec0_snake_f16w>(
+      work, loom::buffer::cast<const float>(u_b),
+      loom::command::base(dec0_w), loom::command::base(dec0_b),
+      loom::command::base(b1_s0a), loom::command::base(b1_s0b), big_a);
+#else
+  auto dec0_w = loom::command::parameter<loom::type::shape<1536, 1024, 7>, const float>(
+      parameters, "decoder.decoder.0.conv.weight");
   loom::kernel::launch<tts_codec_dec0_snake>(
       work, loom::buffer::cast<const float>(u_b),
       loom::command::base(dec0_w), loom::command::base(dec0_b),
       loom::command::base(b1_s0a), loom::command::base(b1_s0b), big_a);
+#endif
 
   // Decoder block 1: 1536 -> 768, upsample x8.
-  auto b1_tcw = loom::command::parameter<loom::type::shape<1536, 768, 16>, const float>(
-      parameters, "decoder.decoder.1.block.1.conv.weight");
   auto b1_tcb = loom::command::parameter<loom::type::shape<768>, const float>(
       parameters, "decoder.decoder.1.block.1.conv.bias");
+#ifdef TTS_CODEC_F16
+  auto b1_tcw = loom::command::parameter<loom::type::shape<1536, 768, 16>, const Half>(
+      parameters, "decoder.decoder.1.block.1.conv.weight");
+  loom::kernel::launch<tts_codec_b1_tc_f16w>(
+      work, loom::buffer::cast<const float>(big_a),
+      loom::command::base(b1_tcw), loom::command::base(b1_tcb), big_b);
+#else
+  auto b1_tcw = loom::command::parameter<loom::type::shape<1536, 768, 16>, const float>(
+      parameters, "decoder.decoder.1.block.1.conv.weight");
   loom::kernel::launch<tts_codec_b1_tc>(
       work, loom::buffer::cast<const float>(big_a),
       loom::command::base(b1_tcw), loom::command::base(b1_tcb), big_b);
+#endif
 
   auto b1_u2_a1a = loom::command::parameter<loom::type::shape<768>, const float>(
       parameters, "decoder.decoder.1.block.2.act1.alpha");
   auto b1_u2_a1b = loom::command::parameter<loom::type::shape<768>, const float>(
       parameters, "decoder.decoder.1.block.2.act1.beta");
-  auto b1_u2_c1w = loom::command::parameter<loom::type::shape<768, 768, 7>, const float>(
-      parameters, "decoder.decoder.1.block.2.conv1.conv.weight");
   auto b1_u2_c1b = loom::command::parameter<loom::type::shape<768>, const float>(
       parameters, "decoder.decoder.1.block.2.conv1.conv.bias");
   auto b1_u2_a2a = loom::command::parameter<loom::type::shape<768>, const float>(
@@ -1034,11 +1095,23 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_snake_768>(
       work, loom::buffer::cast<const float>(big_b),
       loom::command::base(b1_u2_a1a), loom::command::base(b1_u2_a1b), big_a);
+#ifdef TTS_CODEC_F16
+  auto b1_u2_c1w = loom::command::parameter<loom::type::shape<768, 768, 7>, const Half>(
+      parameters, "decoder.decoder.1.block.2.conv1.conv.weight");
+  loom::kernel::launch<tts_codec_b1_r_d1_c1_snake_f16w>(
+      work, loom::buffer::cast<const float>(big_a),
+      loom::command::base(b1_u2_c1w), loom::command::base(b1_u2_c1b),
+      loom::command::base(b1_u2_a2a), loom::command::base(b1_u2_a2b),
+      big_c);
+#else
+  auto b1_u2_c1w = loom::command::parameter<loom::type::shape<768, 768, 7>, const float>(
+      parameters, "decoder.decoder.1.block.2.conv1.conv.weight");
   loom::kernel::launch<tts_codec_b1_r_d1_c1_snake>(
       work, loom::buffer::cast<const float>(big_a),
       loom::command::base(b1_u2_c1w), loom::command::base(b1_u2_c1b),
       loom::command::base(b1_u2_a2a), loom::command::base(b1_u2_a2b),
       big_c);
+#endif
   loom::kernel::launch<tts_codec_b1_r_c2_add>(
       work, loom::buffer::cast<const float>(big_c),
       loom::command::base(b1_u2_c2w), loom::command::base(b1_u2_c2b),
@@ -1048,8 +1121,6 @@ void qwen_tts_decode(
       parameters, "decoder.decoder.1.block.3.act1.alpha");
   auto b1_u3_a1b = loom::command::parameter<loom::type::shape<768>, const float>(
       parameters, "decoder.decoder.1.block.3.act1.beta");
-  auto b1_u3_c1w = loom::command::parameter<loom::type::shape<768, 768, 7>, const float>(
-      parameters, "decoder.decoder.1.block.3.conv1.conv.weight");
   auto b1_u3_c1b = loom::command::parameter<loom::type::shape<768>, const float>(
       parameters, "decoder.decoder.1.block.3.conv1.conv.bias");
   auto b1_u3_a2a = loom::command::parameter<loom::type::shape<768>, const float>(
@@ -1063,11 +1134,23 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_snake_768>(
       work, loom::buffer::cast<const float>(big_a),
       loom::command::base(b1_u3_a1a), loom::command::base(b1_u3_a1b), big_b);
+#ifdef TTS_CODEC_F16
+  auto b1_u3_c1w = loom::command::parameter<loom::type::shape<768, 768, 7>, const Half>(
+      parameters, "decoder.decoder.1.block.3.conv1.conv.weight");
+  loom::kernel::launch<tts_codec_b1_r_d3_c1_snake_f16w>(
+      work, loom::buffer::cast<const float>(big_b),
+      loom::command::base(b1_u3_c1w), loom::command::base(b1_u3_c1b),
+      loom::command::base(b1_u3_a2a), loom::command::base(b1_u3_a2b),
+      big_c);
+#else
+  auto b1_u3_c1w = loom::command::parameter<loom::type::shape<768, 768, 7>, const float>(
+      parameters, "decoder.decoder.1.block.3.conv1.conv.weight");
   loom::kernel::launch<tts_codec_b1_r_d3_c1_snake>(
       work, loom::buffer::cast<const float>(big_b),
       loom::command::base(b1_u3_c1w), loom::command::base(b1_u3_c1b),
       loom::command::base(b1_u3_a2a), loom::command::base(b1_u3_a2b),
       big_c);
+#endif
   loom::kernel::launch<tts_codec_b1_r_c2_add>(
       work, loom::buffer::cast<const float>(big_c),
       loom::command::base(b1_u3_c2w), loom::command::base(b1_u3_c2b),
@@ -1081,8 +1164,6 @@ void qwen_tts_decode(
       parameters, "decoder.decoder.1.block.4.act1.alpha");
   auto b1_u4_a1b = loom::command::parameter<loom::type::shape<768>, const float>(
       parameters, "decoder.decoder.1.block.4.act1.beta");
-  auto b1_u4_c1w = loom::command::parameter<loom::type::shape<768, 768, 7>, const float>(
-      parameters, "decoder.decoder.1.block.4.conv1.conv.weight");
   auto b1_u4_c1b = loom::command::parameter<loom::type::shape<768>, const float>(
       parameters, "decoder.decoder.1.block.4.conv1.conv.bias");
   auto b1_u4_a2a = loom::command::parameter<loom::type::shape<768>, const float>(
@@ -1096,11 +1177,23 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_snake_768>(
       work, loom::buffer::cast<const float>(big_b),
       loom::command::base(b1_u4_a1a), loom::command::base(b1_u4_a1b), big_a);
+#ifdef TTS_CODEC_F16
+  auto b1_u4_c1w = loom::command::parameter<loom::type::shape<768, 768, 7>, const Half>(
+      parameters, "decoder.decoder.1.block.4.conv1.conv.weight");
+  loom::kernel::launch<tts_codec_b1_r_d9_c1_snake_f16w>(
+      work, loom::buffer::cast<const float>(big_a),
+      loom::command::base(b1_u4_c1w), loom::command::base(b1_u4_c1b),
+      loom::command::base(b1_u4_a2a), loom::command::base(b1_u4_a2b),
+      big_c);
+#else
+  auto b1_u4_c1w = loom::command::parameter<loom::type::shape<768, 768, 7>, const float>(
+      parameters, "decoder.decoder.1.block.4.conv1.conv.weight");
   loom::kernel::launch<tts_codec_b1_r_d9_c1_snake>(
       work, loom::buffer::cast<const float>(big_a),
       loom::command::base(b1_u4_c1w), loom::command::base(b1_u4_c1b),
       loom::command::base(b1_u4_a2a), loom::command::base(b1_u4_a2b),
       big_c);
+#endif
   loom::kernel::launch<tts_codec_b1_r_c2_add_snake>(
       work, loom::buffer::cast<const float>(big_c),
       loom::command::base(b1_u4_c2w), loom::command::base(b1_u4_c2b),
@@ -1108,20 +1201,26 @@ void qwen_tts_decode(
       loom::command::base(b2_s0a), loom::command::base(b2_s0b), big_b);
 
   // Decoder block 2: 768 -> 384, upsample x5.
-  auto b2_tcw = loom::command::parameter<loom::type::shape<768, 384, 10>, const float>(
-      parameters, "decoder.decoder.2.block.1.conv.weight");
   auto b2_tcb = loom::command::parameter<loom::type::shape<384>, const float>(
       parameters, "decoder.decoder.2.block.1.conv.bias");
+#ifdef TTS_CODEC_F16
+  auto b2_tcw = loom::command::parameter<loom::type::shape<768, 384, 10>, const Half>(
+      parameters, "decoder.decoder.2.block.1.conv.weight");
+  loom::kernel::launch<tts_codec_b2_tc_f16w>(
+      work, loom::buffer::cast<const float>(big_b),
+      loom::command::base(b2_tcw), loom::command::base(b2_tcb), big_c);
+#else
+  auto b2_tcw = loom::command::parameter<loom::type::shape<768, 384, 10>, const float>(
+      parameters, "decoder.decoder.2.block.1.conv.weight");
   loom::kernel::launch<tts_codec_b2_tc>(
       work, loom::buffer::cast<const float>(big_b),
       loom::command::base(b2_tcw), loom::command::base(b2_tcb), big_c);
+#endif
 
   auto b2_u2_a1a = loom::command::parameter<loom::type::shape<384>, const float>(
       parameters, "decoder.decoder.2.block.2.act1.alpha");
   auto b2_u2_a1b = loom::command::parameter<loom::type::shape<384>, const float>(
       parameters, "decoder.decoder.2.block.2.act1.beta");
-  auto b2_u2_c1w = loom::command::parameter<loom::type::shape<384, 384, 7>, const float>(
-      parameters, "decoder.decoder.2.block.2.conv1.conv.weight");
   auto b2_u2_c1b = loom::command::parameter<loom::type::shape<384>, const float>(
       parameters, "decoder.decoder.2.block.2.conv1.conv.bias");
   auto b2_u2_a2a = loom::command::parameter<loom::type::shape<384>, const float>(
@@ -1135,11 +1234,23 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_snake_384>(
       work, loom::buffer::cast<const float>(big_c),
       loom::command::base(b2_u2_a1a), loom::command::base(b2_u2_a1b), big_a);
+#ifdef TTS_CODEC_F16
+  auto b2_u2_c1w = loom::command::parameter<loom::type::shape<384, 384, 7>, const Half>(
+      parameters, "decoder.decoder.2.block.2.conv1.conv.weight");
+  loom::kernel::launch<tts_codec_b2_r_d1_c1_snake_f16w>(
+      work, loom::buffer::cast<const float>(big_a),
+      loom::command::base(b2_u2_c1w), loom::command::base(b2_u2_c1b),
+      loom::command::base(b2_u2_a2a), loom::command::base(b2_u2_a2b),
+      big_b);
+#else
+  auto b2_u2_c1w = loom::command::parameter<loom::type::shape<384, 384, 7>, const float>(
+      parameters, "decoder.decoder.2.block.2.conv1.conv.weight");
   loom::kernel::launch<tts_codec_b2_r_d1_c1_snake>(
       work, loom::buffer::cast<const float>(big_a),
       loom::command::base(b2_u2_c1w), loom::command::base(b2_u2_c1b),
       loom::command::base(b2_u2_a2a), loom::command::base(b2_u2_a2b),
       big_b);
+#endif
   loom::kernel::launch<tts_codec_b2_r_c2_add>(
       work, loom::buffer::cast<const float>(big_b),
       loom::command::base(b2_u2_c2w), loom::command::base(b2_u2_c2b),
@@ -1149,8 +1260,6 @@ void qwen_tts_decode(
       parameters, "decoder.decoder.2.block.3.act1.alpha");
   auto b2_u3_a1b = loom::command::parameter<loom::type::shape<384>, const float>(
       parameters, "decoder.decoder.2.block.3.act1.beta");
-  auto b2_u3_c1w = loom::command::parameter<loom::type::shape<384, 384, 7>, const float>(
-      parameters, "decoder.decoder.2.block.3.conv1.conv.weight");
   auto b2_u3_c1b = loom::command::parameter<loom::type::shape<384>, const float>(
       parameters, "decoder.decoder.2.block.3.conv1.conv.bias");
   auto b2_u3_a2a = loom::command::parameter<loom::type::shape<384>, const float>(
@@ -1164,11 +1273,23 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_snake_384>(
       work, loom::buffer::cast<const float>(big_a),
       loom::command::base(b2_u3_a1a), loom::command::base(b2_u3_a1b), big_b);
+#ifdef TTS_CODEC_F16
+  auto b2_u3_c1w = loom::command::parameter<loom::type::shape<384, 384, 7>, const Half>(
+      parameters, "decoder.decoder.2.block.3.conv1.conv.weight");
+  loom::kernel::launch<tts_codec_b2_r_d3_c1_snake_f16w>(
+      work, loom::buffer::cast<const float>(big_b),
+      loom::command::base(b2_u3_c1w), loom::command::base(b2_u3_c1b),
+      loom::command::base(b2_u3_a2a), loom::command::base(b2_u3_a2b),
+      big_c);
+#else
+  auto b2_u3_c1w = loom::command::parameter<loom::type::shape<384, 384, 7>, const float>(
+      parameters, "decoder.decoder.2.block.3.conv1.conv.weight");
   loom::kernel::launch<tts_codec_b2_r_d3_c1_snake>(
       work, loom::buffer::cast<const float>(big_b),
       loom::command::base(b2_u3_c1w), loom::command::base(b2_u3_c1b),
       loom::command::base(b2_u3_a2a), loom::command::base(b2_u3_a2b),
       big_c);
+#endif
   loom::kernel::launch<tts_codec_b2_r_c2_add>(
       work, loom::buffer::cast<const float>(big_c),
       loom::command::base(b2_u3_c2w), loom::command::base(b2_u3_c2b),
@@ -1182,8 +1303,6 @@ void qwen_tts_decode(
       parameters, "decoder.decoder.2.block.4.act1.alpha");
   auto b2_u4_a1b = loom::command::parameter<loom::type::shape<384>, const float>(
       parameters, "decoder.decoder.2.block.4.act1.beta");
-  auto b2_u4_c1w = loom::command::parameter<loom::type::shape<384, 384, 7>, const float>(
-      parameters, "decoder.decoder.2.block.4.conv1.conv.weight");
   auto b2_u4_c1b = loom::command::parameter<loom::type::shape<384>, const float>(
       parameters, "decoder.decoder.2.block.4.conv1.conv.bias");
   auto b2_u4_a2a = loom::command::parameter<loom::type::shape<384>, const float>(
@@ -1197,11 +1316,23 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_snake_384>(
       work, loom::buffer::cast<const float>(big_b),
       loom::command::base(b2_u4_a1a), loom::command::base(b2_u4_a1b), big_a);
+#ifdef TTS_CODEC_F16
+  auto b2_u4_c1w = loom::command::parameter<loom::type::shape<384, 384, 7>, const Half>(
+      parameters, "decoder.decoder.2.block.4.conv1.conv.weight");
+  loom::kernel::launch<tts_codec_b2_r_d9_c1_snake_f16w>(
+      work, loom::buffer::cast<const float>(big_a),
+      loom::command::base(b2_u4_c1w), loom::command::base(b2_u4_c1b),
+      loom::command::base(b2_u4_a2a), loom::command::base(b2_u4_a2b),
+      big_c);
+#else
+  auto b2_u4_c1w = loom::command::parameter<loom::type::shape<384, 384, 7>, const float>(
+      parameters, "decoder.decoder.2.block.4.conv1.conv.weight");
   loom::kernel::launch<tts_codec_b2_r_d9_c1_snake>(
       work, loom::buffer::cast<const float>(big_a),
       loom::command::base(b2_u4_c1w), loom::command::base(b2_u4_c1b),
       loom::command::base(b2_u4_a2a), loom::command::base(b2_u4_a2b),
       big_c);
+#endif
   loom::kernel::launch<tts_codec_b2_r_c2_add_snake>(
       work, loom::buffer::cast<const float>(big_c),
       loom::command::base(b2_u4_c2w), loom::command::base(b2_u4_c2b),
@@ -1209,20 +1340,26 @@ void qwen_tts_decode(
       loom::command::base(b3_s0a), loom::command::base(b3_s0b), big_b);
 
   // Decoder block 3: 384 -> 192, upsample x4.
-  auto b3_tcw = loom::command::parameter<loom::type::shape<384, 192, 8>, const float>(
-      parameters, "decoder.decoder.3.block.1.conv.weight");
   auto b3_tcb = loom::command::parameter<loom::type::shape<192>, const float>(
       parameters, "decoder.decoder.3.block.1.conv.bias");
+#ifdef TTS_CODEC_F16
+  auto b3_tcw = loom::command::parameter<loom::type::shape<384, 192, 8>, const Half>(
+      parameters, "decoder.decoder.3.block.1.conv.weight");
+  loom::kernel::launch<tts_codec_b3_tc_f16w>(
+      work, loom::buffer::cast<const float>(big_b),
+      loom::command::base(b3_tcw), loom::command::base(b3_tcb), big_c);
+#else
+  auto b3_tcw = loom::command::parameter<loom::type::shape<384, 192, 8>, const float>(
+      parameters, "decoder.decoder.3.block.1.conv.weight");
   loom::kernel::launch<tts_codec_b3_tc>(
       work, loom::buffer::cast<const float>(big_b),
       loom::command::base(b3_tcw), loom::command::base(b3_tcb), big_c);
+#endif
 
   auto b3_u2_a1a = loom::command::parameter<loom::type::shape<192>, const float>(
       parameters, "decoder.decoder.3.block.2.act1.alpha");
   auto b3_u2_a1b = loom::command::parameter<loom::type::shape<192>, const float>(
       parameters, "decoder.decoder.3.block.2.act1.beta");
-  auto b3_u2_c1w = loom::command::parameter<loom::type::shape<192, 192, 7>, const float>(
-      parameters, "decoder.decoder.3.block.2.conv1.conv.weight");
   auto b3_u2_c1b = loom::command::parameter<loom::type::shape<192>, const float>(
       parameters, "decoder.decoder.3.block.2.conv1.conv.bias");
   auto b3_u2_a2a = loom::command::parameter<loom::type::shape<192>, const float>(
@@ -1236,11 +1373,23 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_snake_192>(
       work, loom::buffer::cast<const float>(big_c),
       loom::command::base(b3_u2_a1a), loom::command::base(b3_u2_a1b), big_a);
+#ifdef TTS_CODEC_F16
+  auto b3_u2_c1w = loom::command::parameter<loom::type::shape<192, 192, 7>, const Half>(
+      parameters, "decoder.decoder.3.block.2.conv1.conv.weight");
+  loom::kernel::launch<tts_codec_b3_r_d1_c1_snake_f16w>(
+      work, loom::buffer::cast<const float>(big_a),
+      loom::command::base(b3_u2_c1w), loom::command::base(b3_u2_c1b),
+      loom::command::base(b3_u2_a2a), loom::command::base(b3_u2_a2b),
+      big_b);
+#else
+  auto b3_u2_c1w = loom::command::parameter<loom::type::shape<192, 192, 7>, const float>(
+      parameters, "decoder.decoder.3.block.2.conv1.conv.weight");
   loom::kernel::launch<tts_codec_b3_r_d1_c1_snake>(
       work, loom::buffer::cast<const float>(big_a),
       loom::command::base(b3_u2_c1w), loom::command::base(b3_u2_c1b),
       loom::command::base(b3_u2_a2a), loom::command::base(b3_u2_a2b),
       big_b);
+#endif
   loom::kernel::launch<tts_codec_b3_r_c2_add>(
       work, loom::buffer::cast<const float>(big_b),
       loom::command::base(b3_u2_c2w), loom::command::base(b3_u2_c2b),
@@ -1250,8 +1399,6 @@ void qwen_tts_decode(
       parameters, "decoder.decoder.3.block.3.act1.alpha");
   auto b3_u3_a1b = loom::command::parameter<loom::type::shape<192>, const float>(
       parameters, "decoder.decoder.3.block.3.act1.beta");
-  auto b3_u3_c1w = loom::command::parameter<loom::type::shape<192, 192, 7>, const float>(
-      parameters, "decoder.decoder.3.block.3.conv1.conv.weight");
   auto b3_u3_c1b = loom::command::parameter<loom::type::shape<192>, const float>(
       parameters, "decoder.decoder.3.block.3.conv1.conv.bias");
   auto b3_u3_a2a = loom::command::parameter<loom::type::shape<192>, const float>(
@@ -1265,11 +1412,23 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_snake_192>(
       work, loom::buffer::cast<const float>(big_a),
       loom::command::base(b3_u3_a1a), loom::command::base(b3_u3_a1b), big_b);
+#ifdef TTS_CODEC_F16
+  auto b3_u3_c1w = loom::command::parameter<loom::type::shape<192, 192, 7>, const Half>(
+      parameters, "decoder.decoder.3.block.3.conv1.conv.weight");
+  loom::kernel::launch<tts_codec_b3_r_d3_c1_snake_f16w>(
+      work, loom::buffer::cast<const float>(big_b),
+      loom::command::base(b3_u3_c1w), loom::command::base(b3_u3_c1b),
+      loom::command::base(b3_u3_a2a), loom::command::base(b3_u3_a2b),
+      big_c);
+#else
+  auto b3_u3_c1w = loom::command::parameter<loom::type::shape<192, 192, 7>, const float>(
+      parameters, "decoder.decoder.3.block.3.conv1.conv.weight");
   loom::kernel::launch<tts_codec_b3_r_d3_c1_snake>(
       work, loom::buffer::cast<const float>(big_b),
       loom::command::base(b3_u3_c1w), loom::command::base(b3_u3_c1b),
       loom::command::base(b3_u3_a2a), loom::command::base(b3_u3_a2b),
       big_c);
+#endif
   loom::kernel::launch<tts_codec_b3_r_c2_add>(
       work, loom::buffer::cast<const float>(big_c),
       loom::command::base(b3_u3_c2w), loom::command::base(b3_u3_c2b),
@@ -1283,8 +1442,6 @@ void qwen_tts_decode(
       parameters, "decoder.decoder.3.block.4.act1.alpha");
   auto b3_u4_a1b = loom::command::parameter<loom::type::shape<192>, const float>(
       parameters, "decoder.decoder.3.block.4.act1.beta");
-  auto b3_u4_c1w = loom::command::parameter<loom::type::shape<192, 192, 7>, const float>(
-      parameters, "decoder.decoder.3.block.4.conv1.conv.weight");
   auto b3_u4_c1b = loom::command::parameter<loom::type::shape<192>, const float>(
       parameters, "decoder.decoder.3.block.4.conv1.conv.bias");
   auto b3_u4_a2a = loom::command::parameter<loom::type::shape<192>, const float>(
@@ -1298,11 +1455,23 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_snake_192>(
       work, loom::buffer::cast<const float>(big_b),
       loom::command::base(b3_u4_a1a), loom::command::base(b3_u4_a1b), big_a);
+#ifdef TTS_CODEC_F16
+  auto b3_u4_c1w = loom::command::parameter<loom::type::shape<192, 192, 7>, const Half>(
+      parameters, "decoder.decoder.3.block.4.conv1.conv.weight");
+  loom::kernel::launch<tts_codec_b3_r_d9_c1_snake_f16w>(
+      work, loom::buffer::cast<const float>(big_a),
+      loom::command::base(b3_u4_c1w), loom::command::base(b3_u4_c1b),
+      loom::command::base(b3_u4_a2a), loom::command::base(b3_u4_a2b),
+      big_c);
+#else
+  auto b3_u4_c1w = loom::command::parameter<loom::type::shape<192, 192, 7>, const float>(
+      parameters, "decoder.decoder.3.block.4.conv1.conv.weight");
   loom::kernel::launch<tts_codec_b3_r_d9_c1_snake>(
       work, loom::buffer::cast<const float>(big_a),
       loom::command::base(b3_u4_c1w), loom::command::base(b3_u4_c1b),
       loom::command::base(b3_u4_a2a), loom::command::base(b3_u4_a2b),
       big_c);
+#endif
   loom::kernel::launch<tts_codec_b3_r_c2_add_snake>(
       work, loom::buffer::cast<const float>(big_c),
       loom::command::base(b3_u4_c2w), loom::command::base(b3_u4_c2b),
@@ -1310,20 +1479,26 @@ void qwen_tts_decode(
       loom::command::base(b4_s0a), loom::command::base(b4_s0b), big_b);
 
   // Decoder block 4: 192 -> 96, upsample x3.
-  auto b4_tcw = loom::command::parameter<loom::type::shape<192, 96, 6>, const float>(
-      parameters, "decoder.decoder.4.block.1.conv.weight");
   auto b4_tcb = loom::command::parameter<loom::type::shape<96>, const float>(
       parameters, "decoder.decoder.4.block.1.conv.bias");
+#ifdef TTS_CODEC_F16
+  auto b4_tcw = loom::command::parameter<loom::type::shape<192, 96, 6>, const Half>(
+      parameters, "decoder.decoder.4.block.1.conv.weight");
+  loom::kernel::launch<tts_codec_b4_tc_f16w>(
+      work, loom::buffer::cast<const float>(big_b),
+      loom::command::base(b4_tcw), loom::command::base(b4_tcb), big_c);
+#else
+  auto b4_tcw = loom::command::parameter<loom::type::shape<192, 96, 6>, const float>(
+      parameters, "decoder.decoder.4.block.1.conv.weight");
   loom::kernel::launch<tts_codec_b4_tc>(
       work, loom::buffer::cast<const float>(big_b),
       loom::command::base(b4_tcw), loom::command::base(b4_tcb), big_c);
+#endif
 
   auto b4_u2_a1a = loom::command::parameter<loom::type::shape<96>, const float>(
       parameters, "decoder.decoder.4.block.2.act1.alpha");
   auto b4_u2_a1b = loom::command::parameter<loom::type::shape<96>, const float>(
       parameters, "decoder.decoder.4.block.2.act1.beta");
-  auto b4_u2_c1w = loom::command::parameter<loom::type::shape<96, 96, 7>, const float>(
-      parameters, "decoder.decoder.4.block.2.conv1.conv.weight");
   auto b4_u2_c1b = loom::command::parameter<loom::type::shape<96>, const float>(
       parameters, "decoder.decoder.4.block.2.conv1.conv.bias");
   auto b4_u2_a2a = loom::command::parameter<loom::type::shape<96>, const float>(
@@ -1337,11 +1512,23 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_snake_96>(
       work, loom::buffer::cast<const float>(big_c),
       loom::command::base(b4_u2_a1a), loom::command::base(b4_u2_a1b), big_a);
+#ifdef TTS_CODEC_F16
+  auto b4_u2_c1w = loom::command::parameter<loom::type::shape<96, 96, 7>, const Half>(
+      parameters, "decoder.decoder.4.block.2.conv1.conv.weight");
+  loom::kernel::launch<tts_codec_b4_r_d1_c1_snake_f16w>(
+      work, loom::buffer::cast<const float>(big_a),
+      loom::command::base(b4_u2_c1w), loom::command::base(b4_u2_c1b),
+      loom::command::base(b4_u2_a2a), loom::command::base(b4_u2_a2b),
+      big_b);
+#else
+  auto b4_u2_c1w = loom::command::parameter<loom::type::shape<96, 96, 7>, const float>(
+      parameters, "decoder.decoder.4.block.2.conv1.conv.weight");
   loom::kernel::launch<tts_codec_b4_r_d1_c1_snake>(
       work, loom::buffer::cast<const float>(big_a),
       loom::command::base(b4_u2_c1w), loom::command::base(b4_u2_c1b),
       loom::command::base(b4_u2_a2a), loom::command::base(b4_u2_a2b),
       big_b);
+#endif
   loom::kernel::launch<tts_codec_b4_r_c2_add>(
       work, loom::buffer::cast<const float>(big_b),
       loom::command::base(b4_u2_c2w), loom::command::base(b4_u2_c2b),
@@ -1351,8 +1538,6 @@ void qwen_tts_decode(
       parameters, "decoder.decoder.4.block.3.act1.alpha");
   auto b4_u3_a1b = loom::command::parameter<loom::type::shape<96>, const float>(
       parameters, "decoder.decoder.4.block.3.act1.beta");
-  auto b4_u3_c1w = loom::command::parameter<loom::type::shape<96, 96, 7>, const float>(
-      parameters, "decoder.decoder.4.block.3.conv1.conv.weight");
   auto b4_u3_c1b = loom::command::parameter<loom::type::shape<96>, const float>(
       parameters, "decoder.decoder.4.block.3.conv1.conv.bias");
   auto b4_u3_a2a = loom::command::parameter<loom::type::shape<96>, const float>(
@@ -1366,11 +1551,23 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_snake_96>(
       work, loom::buffer::cast<const float>(big_a),
       loom::command::base(b4_u3_a1a), loom::command::base(b4_u3_a1b), big_b);
+#ifdef TTS_CODEC_F16
+  auto b4_u3_c1w = loom::command::parameter<loom::type::shape<96, 96, 7>, const Half>(
+      parameters, "decoder.decoder.4.block.3.conv1.conv.weight");
+  loom::kernel::launch<tts_codec_b4_r_d3_c1_snake_f16w>(
+      work, loom::buffer::cast<const float>(big_b),
+      loom::command::base(b4_u3_c1w), loom::command::base(b4_u3_c1b),
+      loom::command::base(b4_u3_a2a), loom::command::base(b4_u3_a2b),
+      big_c);
+#else
+  auto b4_u3_c1w = loom::command::parameter<loom::type::shape<96, 96, 7>, const float>(
+      parameters, "decoder.decoder.4.block.3.conv1.conv.weight");
   loom::kernel::launch<tts_codec_b4_r_d3_c1_snake>(
       work, loom::buffer::cast<const float>(big_b),
       loom::command::base(b4_u3_c1w), loom::command::base(b4_u3_c1b),
       loom::command::base(b4_u3_a2a), loom::command::base(b4_u3_a2b),
       big_c);
+#endif
   loom::kernel::launch<tts_codec_b4_r_c2_add>(
       work, loom::buffer::cast<const float>(big_c),
       loom::command::base(b4_u3_c2w), loom::command::base(b4_u3_c2b),
@@ -1384,8 +1581,6 @@ void qwen_tts_decode(
       parameters, "decoder.decoder.4.block.4.act1.alpha");
   auto b4_u4_a1b = loom::command::parameter<loom::type::shape<96>, const float>(
       parameters, "decoder.decoder.4.block.4.act1.beta");
-  auto b4_u4_c1w = loom::command::parameter<loom::type::shape<96, 96, 7>, const float>(
-      parameters, "decoder.decoder.4.block.4.conv1.conv.weight");
   auto b4_u4_c1b = loom::command::parameter<loom::type::shape<96>, const float>(
       parameters, "decoder.decoder.4.block.4.conv1.conv.bias");
   auto b4_u4_a2a = loom::command::parameter<loom::type::shape<96>, const float>(
@@ -1399,11 +1594,23 @@ void qwen_tts_decode(
   loom::kernel::launch<tts_codec_snake_96>(
       work, loom::buffer::cast<const float>(big_b),
       loom::command::base(b4_u4_a1a), loom::command::base(b4_u4_a1b), big_a);
+#ifdef TTS_CODEC_F16
+  auto b4_u4_c1w = loom::command::parameter<loom::type::shape<96, 96, 7>, const Half>(
+      parameters, "decoder.decoder.4.block.4.conv1.conv.weight");
+  loom::kernel::launch<tts_codec_b4_r_d9_c1_snake_f16w>(
+      work, loom::buffer::cast<const float>(big_a),
+      loom::command::base(b4_u4_c1w), loom::command::base(b4_u4_c1b),
+      loom::command::base(b4_u4_a2a), loom::command::base(b4_u4_a2b),
+      big_c);
+#else
+  auto b4_u4_c1w = loom::command::parameter<loom::type::shape<96, 96, 7>, const float>(
+      parameters, "decoder.decoder.4.block.4.conv1.conv.weight");
   loom::kernel::launch<tts_codec_b4_r_d9_c1_snake>(
       work, loom::buffer::cast<const float>(big_a),
       loom::command::base(b4_u4_c1w), loom::command::base(b4_u4_c1b),
       loom::command::base(b4_u4_a2a), loom::command::base(b4_u4_a2b),
       big_c);
+#endif
   loom::kernel::launch<tts_codec_b4_r_c2_add_snake>(
       work, loom::buffer::cast<const float>(big_c),
       loom::command::base(b4_u4_c2w), loom::command::base(b4_u4_c2b),
@@ -1808,6 +2015,7 @@ TTS_DEFINE_BASE_UPLOAD_CMD(qwen_tts_voice_upload_base, 2048, tts_base_fc)
     loom::kernel::launch<KERNEL_NAME>(output, input);                         \
   }
 
+#ifndef TTS_CODEC_F16
 TTS_DEFINE_PACK_CMD(qwen_tts_pack_tc_1024x1024x2,
                        qwen_tts_pack_tc_kernel_1024x1024x2)
 TTS_DEFINE_PACK_CMD(qwen_tts_pack_tc_1536x768x16,
@@ -1830,6 +2038,44 @@ TTS_DEFINE_PACK_CMD(qwen_tts_pack_c7_192x192x7,
                        qwen_tts_pack_c7_kernel_192x192x7)
 TTS_DEFINE_PACK_CMD(qwen_tts_pack_c7_96x96x7,
                        qwen_tts_pack_c7_kernel_96x96x7)
+#endif
+
+#ifdef TTS_CODEC_F16
+// Load-time FP32->FP16 codec conv & pwconv pack commands (tts.weight_quant == 3).
+#define TTS_DEFINE_PACK_F16_CMD(CMD_NAME, KERNEL_NAME)                         \
+  [[loom::command_program, loom::symbol(#CMD_NAME)]]                           \
+  void CMD_NAME([[loom::launch]] loom::type::buffer<Half> output,              \
+                loom::type::buffer<const float> input) {                       \
+    loom::kernel::launch<KERNEL_NAME>(output, input);                          \
+  }
+
+TTS_DEFINE_PACK_F16_CMD(qwen_tts_pack_tc_f16_1024x1024x2,
+                        qwen_tts_pack_tc_f16_kernel_1024x1024x2)
+TTS_DEFINE_PACK_F16_CMD(qwen_tts_pack_tc_f16_1536x768x16,
+                        qwen_tts_pack_tc_f16_kernel_1536x768x16)
+TTS_DEFINE_PACK_F16_CMD(qwen_tts_pack_tc_f16_768x384x10,
+                        qwen_tts_pack_tc_f16_kernel_768x384x10)
+TTS_DEFINE_PACK_F16_CMD(qwen_tts_pack_tc_f16_384x192x8,
+                        qwen_tts_pack_tc_f16_kernel_384x192x8)
+TTS_DEFINE_PACK_F16_CMD(qwen_tts_pack_tc_f16_192x96x6,
+                        qwen_tts_pack_tc_f16_kernel_192x96x6)
+
+TTS_DEFINE_PACK_F16_CMD(qwen_tts_pack_c7_f16_1536x1024x7,
+                        qwen_tts_pack_c7_f16_kernel_1536x1024x7)
+TTS_DEFINE_PACK_F16_CMD(qwen_tts_pack_c7_f16_768x768x7,
+                        qwen_tts_pack_c7_f16_kernel_768x768x7)
+TTS_DEFINE_PACK_F16_CMD(qwen_tts_pack_c7_f16_384x384x7,
+                        qwen_tts_pack_c7_f16_kernel_384x384x7)
+TTS_DEFINE_PACK_F16_CMD(qwen_tts_pack_c7_f16_192x192x7,
+                        qwen_tts_pack_c7_f16_kernel_192x192x7)
+TTS_DEFINE_PACK_F16_CMD(qwen_tts_pack_c7_f16_96x96x7,
+                        qwen_tts_pack_c7_f16_kernel_96x96x7)
+
+TTS_DEFINE_PACK_F16_CMD(qwen_tts_pack_f16_4096x1024,
+                        qwen_tts_pack_f16_kernel_4096x1024)
+TTS_DEFINE_PACK_F16_CMD(qwen_tts_pack_f16_1024x4096,
+                        qwen_tts_pack_f16_kernel_1024x4096)
+#endif
 
 // Load-time planar Q8-32 linear weight quantization commands (tts.weight_quant == 1).
 #define TTS_DEFINE_PACK_Q8_CMD(CMD_NAME, KERNEL_NAME)                          \

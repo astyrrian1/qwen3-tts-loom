@@ -27,6 +27,7 @@ using Int8x8 = signed char __attribute__((ext_vector_type(8)));
 using Int8x16 = signed char __attribute__((ext_vector_type(16)));
 using Float4 = float __attribute__((ext_vector_type(4)));
 using Float8 = float __attribute__((ext_vector_type(8)));
+using Half4 = std::float16_t __attribute__((ext_vector_type(4)));
 using BFloat4 = std::bfloat16_t __attribute__((ext_vector_type(4)));
 using BFloat8 = std::bfloat16_t __attribute__((ext_vector_type(8)));
 using BFloat16 = std::bfloat16_t __attribute__((ext_vector_type(16)));
