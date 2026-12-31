@@ -277,24 +277,26 @@ Normalized HAL GPU dispatch time (`--device_profiling_mode=dispatch-events --pri
 
 ### Strix Halo (`gfx1151`) `custom` (1.7B, BF16)
 
-**One frame, 80 ms of audio, takes about 30.5 ms.** The first audio comes after 118 to 179 ms.
+**One frame, 80 ms of audio, takes about 29 ms.** The first audio comes after 117 to 138 ms.
 
 | Case | Time per frame (ms) | First audio (ms) | RTF |
 | --- | ---: | ---: | ---: |
-| `short` | 30.4 | 118 | 0.390 |
-| `medium` | 30.4 | 123 | 0.388 |
-| `long` | 30.6 | 179 | 0.387 |
+| `short` | 29.2 | 117 | 0.375 |
+| `medium` | 29.0 | 120 | 0.371 |
+| `long` | 29.4 | 138 | 0.370 |
 
-Median of three runs with seed 0, one request at a time, measured on 31 December 2026 with `hrx-loom 0.3.1.dev0` on the machine above. The version before it ran in turn. The memory pool peaked at 4.62 GiB.
+Median of three runs with seed 0, one request at a time, measured on 31 December 2026 with the program of `8024d1f` and `hrx-loom 0.3.1.dev0` on the machine above. The version before it ran in turn. The memory pool peaked at 4.62 GiB. The measurement is older than `e6af3cc`, which adds the optional Q4 and FP16 presets and also changes source files that `custom` uses. The speed was not measured again after it.
 
-Two kernel changes led here. Each was timed against the version before it, and each left the PCM of seven texts unchanged:
+Four kernel changes led here. Each was timed against the version before it, and each left the PCM of seven texts unchanged:
 
-| Change | Time per frame (ms) | Change (95 % interval) |
-| --- | ---: | ---: |
-| One-token attention loads eight KV rows at once | 31.81 → 31.40 | -1.36 % (-1.93 to -0.79) |
-| Sampler finds the top 50 scores by counting | 30.91 → 30.50 | -1.34 % (-2.36 to -0.31) |
+| Change | Measured | Before → after (ms) | Change (95 % interval) |
+| --- | --- | ---: | ---: |
+| One-token attention loads eight KV rows at once | Time per frame | 31.81 → 31.40 | -1.36 % (-1.93 to -0.79) |
+| Sampler finds the top 50 scores by counting | Time per frame | 30.91 → 30.50 | -1.34 % (-2.36 to -0.31) |
+| Four one-token projections read one weight row per wave (`849f876`) | Time per frame | 30.94 → 29.41 | -4.8 % (-7.0 to -2.5, a 99 % interval) |
+| Prefill products with more than 32 tokens read their weights through workgroup memory (`8024d1f`) | First audio of `long` | 180.5 → 138.0 | All three texts: -10.8 % (-12.5 to -9.1) |
 
-Between the two, a fix of the BF16 prefill changed the audio of some prompts with more than 32 tokens. The sampler was timed against that fixed version. The other presets were not timed with these changes.
+**The four changes were never timed together, so there is no measured total.** The gain of the last one comes from `long` alone: `short` and `medium` moved by -1.6 % each, which three pairs do not resolve, and the time per frame stayed the same. Between the first two, a fix of the BF16 prefill changed the audio of some prompts with more than 32 tokens. The sampler was timed against that fixed version. The other presets were not timed with these changes.
 
 ### CPU reference
 

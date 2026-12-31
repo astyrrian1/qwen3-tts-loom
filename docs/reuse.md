@@ -28,7 +28,8 @@ Shares from a profile of `5019ef5` with the 1.7B model, a preset voice and a tex
 per frame of 80 ms.
 
 What the changes gave in the whole model, three pairs of runs each, against the version before. In brackets the
-interval, 99 % in the first row and 95 % in the second. Checked only with the preset `custom`.
+interval, 99 % in the first row and 95 % in the second. Checked only with the preset `custom`. The two together were never
+timed against `8f12c42`, the version before both.
 
 | Change | Time per frame | First audio | Samples that differ |
 |---|---|---|---|
@@ -52,7 +53,7 @@ interval, 99 % in the first row and 95 % in the second. Checked only with the pr
 | Same | | Library `convolution_matrix.loom` | **Does not fit**, shape: 3 x 3 kernels |
 | Same | | Pocket TTS, convolutions | **Does not fit**, format: BF16 weights, ours are F32 |
 | Same | | Kokoro, `linear_conv.cxx` | **Does not fit**, format: channels first, ours has time first |
-| Prefill, products from 16 tokens on | 0.39, 110 ms per request | Library `linear_tiled.loom`; MiniCPM-V port, `@g_gemm_f16_store` | **Taken over** in `8024d1f` for 33 tokens or more, in our order of additions: 16 x 64 weights at a time go through workgroup memory. One launch with 39 and 103 tokens: `gate`/`up` -28 to -50 %, `down` -67 to -81 %, `q`, `k`, `v` and `o` -30 to -46 %. With fewer tokens it is **slower**, at `gate`/`up` +4 to +6 % with 23 and +10 to +12 % with 16, so our old form stays there. Same bits. In the long text these products now take 70 instead of 110 ms per request |
+| Prefill, products from 16 tokens on | 0.39, 110 ms per request | Library `linear_tiled.loom`; MiniCPM-V port, `@g_gemm_f16_store` | **Taken over** in `8024d1f` for 33 tokens or more, in our order of additions: 16 x 64 weights at a time go through workgroup memory. Launched alone with 39 and 103 tokens: `gate`/`up` -28 to -50 %, `down` -67 to -81 %, `q`, `k`, `v` and `o` -30 to -46 %. With fewer tokens it is **slower**, at `gate`/`up` +4 to +6 % with 23 and +10 to +12 % with 16, so our old form stays there. Same bits. **In the model only `gate` and `up` gained:** in the long text, 84 tokens, they take 37.9 instead of 80.4 ms per request. `down` takes 12.5 instead of 12.4 ms, `q`, `k`, `v` and `o` together 18.6 instead of 16.9. That is one profile before and one after. Why the launches alone promise more is not known |
 
 ## Groups with less than 1 % of a frame
 
