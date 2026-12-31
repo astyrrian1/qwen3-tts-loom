@@ -184,7 +184,7 @@ static loom::kernel::configuration test_config_tc_prod(Index in_tokens) {
 }
 
 LOOM_DEVICE LOOM_TEMPLATE_DECL("tts.test_tc_64x32x6_s3")
-void test_tc_64x32x6_s3_impl(Index in_tokens,
+void test_tc_64x32x6_s3_impl(Index in_tokens, Index first,
                              loom::type::buffer<const float> input,
                              loom::type::buffer<const float> weight,
                              loom::type::buffer<const float> bias,
@@ -192,24 +192,25 @@ void test_tc_64x32x6_s3_impl(Index in_tokens,
 
 LOOM_DEVICE LOOM_TEMPLATE_DEF(test_tc_64x32x6_s3_impl)
 [[loom::priority(1)]]
-void test_tc_64x32x6_s3_fallback(Index in_tokens,
+void test_tc_64x32x6_s3_fallback(Index in_tokens, Index first,
                                  loom::type::buffer<const float> input,
                                  loom::type::buffer<const float> weight,
                                  loom::type::buffer<const float> bias,
                                  loom::type::buffer<float> output) {
+  (void)first;
   f32_transconv_fallback_body<64, 32, 6, 3>(in_tokens, input, weight, bias,
                                             output);
 }
 
 LOOM_DEVICE LOOM_TEMPLATE_DEF(test_tc_64x32x6_s3_impl)
 [[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]
-void test_tc_64x32x6_s3_tiled(Index in_tokens,
+void test_tc_64x32x6_s3_tiled(Index in_tokens, Index first,
                               loom::type::buffer<const float> input,
                               loom::type::buffer<const float> weight,
                               loom::type::buffer<const float> bias,
                               loom::type::buffer<float> output)
     [[loom::where(loom::target::subgroup::size() == 32u)]] {
-  f32_transconv_tiled_body<64, 32, 6, 3>(in_tokens, input, weight, bias,
+  f32_transconv_tiled_body<64, 32, 6, 3>(in_tokens, first, input, weight, bias,
                                          output);
 }
 
@@ -220,8 +221,21 @@ void test_transconv_prod_64x32x6_s3(loom::type::buffer<const float> input,
                                     loom::type::buffer<const float> bias,
                                     loom::type::buffer<float> output,
                                     Index in_tokens) {
-  loom::template_apply<test_tc_64x32x6_s3_impl>(in_tokens, input, weight, bias,
-                                                output);
+  loom::template_apply<test_tc_64x32x6_s3_impl>(in_tokens, Index{0}, input,
+                                                weight, bias, output);
+}
+
+// Only the last output is needed, so the tiles before its own are left out.
+[[loom::kernel(test_config_tc_prod),
+  loom::symbol("test_transconv_late_64x32x6_s3")]]
+void test_transconv_late_64x32x6_s3(loom::type::buffer<const float> input,
+                                    loom::type::buffer<const float> weight,
+                                    loom::type::buffer<const float> bias,
+                                    loom::type::buffer<float> output,
+                                    Index in_tokens) {
+  loom::assume(loom::predicate::range(in_tokens, 1, 1024));
+  loom::template_apply<test_tc_64x32x6_s3_impl>(
+      in_tokens, in_tokens * Index{3} - Index{1}, input, weight, bias, output);
 }
 
 // --- Register-resident 256-thread sampler vs scalar fallback reference ------
@@ -618,7 +632,7 @@ void test_conv7_ref_d9(loom::type::buffer<const float> input,
   test_conv7_naive_ref_body<9>(input, weight, bias, alpha, beta, output, tokens);
 }
 
-#define TEST_CONV7_PROD_WRAP(sym, Dil)                                        \
+#define TEST_CONV7_PROD_WRAP(sym, Dil, First)                                 \
   LOOM_DEVICE LOOM_TEMPLATE_DECL("tts." #sym)                                 \
   void sym##_impl(Index tokens,                                               \
                   loom::type::buffer<const float> input,                      \
@@ -650,7 +664,7 @@ void test_conv7_ref_d9(loom::type::buffer<const float> input,
                    loom::type::buffer<float> output)                          \
       [[loom::where(loom::target::subgroup::size() == 32u)]] {                \
     f32_conv7_snake_tiled_body<64, 32, 7, Dil>(                               \
-        tokens, input, weight, bias, alpha, beta, output);                    \
+        tokens, First, input, weight, bias, alpha, beta, output);                    \
   }                                                                           \
   [[loom::kernel(test_config_c7_prod), loom::symbol(#sym)]]                   \
   void sym(loom::type::buffer<const float> input,                             \
@@ -663,8 +677,10 @@ void test_conv7_ref_d9(loom::type::buffer<const float> input,
                                      beta, output);                           \
   }
 
-TEST_CONV7_PROD_WRAP(test_conv7_prod_d1, 1)
-TEST_CONV7_PROD_WRAP(test_conv7_prod_d9, 9)
+TEST_CONV7_PROD_WRAP(test_conv7_prod_d1, 1, Index{0})
+TEST_CONV7_PROD_WRAP(test_conv7_prod_d9, 9, Index{0})
+// Only the last token is needed, so the tiles before its own are left out.
+TEST_CONV7_PROD_WRAP(test_conv7_late_d9, 9, tokens - Index{1})
 
 // Conv1 + ResAdd [+ SnakeBeta] tests (64 -> 64).
 [[loom::kernel(test_config_c7_ref), loom::symbol("test_conv1_resadd_ref")]]
@@ -692,7 +708,7 @@ void test_conv1_resadd_snake_ref(loom::type::buffer<const float> input,
       tokens, input, weight, bias, residual, alpha, beta, output);
 }
 
-#define TEST_CONV1_PROD_WRAP(sym, PostSnake)                                  \
+#define TEST_CONV1_PROD_WRAP(sym, PostSnake, First)                           \
   LOOM_DEVICE LOOM_TEMPLATE_DECL("tts." #sym)                                 \
   void sym##_impl(Index tokens,                                               \
                   loom::type::buffer<const float> input,                      \
@@ -727,7 +743,7 @@ void test_conv1_resadd_snake_ref(loom::type::buffer<const float> input,
                    loom::type::buffer<float> output)                          \
       [[loom::where(loom::target::subgroup::size() == 32u)]] {                \
     f32_conv1_resadd_tiled_body<64, 64, PostSnake>(                           \
-        tokens, input, weight, bias, residual, alpha, beta, output);          \
+        tokens, First, input, weight, bias, residual, alpha, beta, output);          \
   }                                                                           \
   [[loom::kernel(test_config_c7_prod), loom::symbol(#sym)]]                   \
   void sym(loom::type::buffer<const float> input,                             \
@@ -741,8 +757,9 @@ void test_conv1_resadd_snake_ref(loom::type::buffer<const float> input,
                                      alpha, beta, output);                    \
   }
 
-TEST_CONV1_PROD_WRAP(test_conv1_resadd_prod, false)
-TEST_CONV1_PROD_WRAP(test_conv1_resadd_snake_prod, true)
+TEST_CONV1_PROD_WRAP(test_conv1_resadd_prod, false, Index{0})
+TEST_CONV1_PROD_WRAP(test_conv1_resadd_snake_prod, true, Index{0})
+TEST_CONV1_PROD_WRAP(test_conv1_resadd_snake_late, true, tokens - Index{1})
 
 // Readout (96 -> 1, k=7) test kernels exercising exact production impl.
 [[loom::kernel(test_config_c7_ref), loom::symbol("test_readout_ref")]]
