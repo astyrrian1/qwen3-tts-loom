@@ -1,5 +1,5 @@
 {
- "scope": "Estimate on paper. No profile of this port exists yet.",
+ "scope": "Floors on paper. measured_ms and over_budget_ms come from a profile, see measured.",
  "device": "gfx1151",
  "source": "https://github.com/loom-fun/loom-skills/blob/115655e4c1b4433520d5fdc50bf75b4087c05418/skills/loom-roofline/roofline.py#L426-L449",
  "power_mode": "85 W",
@@ -30,7 +30,9 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 2.0604,
      "bound": "bandwidth",
-     "budget_ms": 2.2893
+     "budget_ms": 2.2893,
+     "measured_ms": 2.2889,
+     "over_budget_ms": -0.0004
     },
     "talker_o": {
      "bytes": 234881024,
@@ -38,7 +40,9 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 1.0302,
      "bound": "bandwidth",
-     "budget_ms": 1.1446
+     "budget_ms": 1.1446,
+     "measured_ms": 1.1126,
+     "over_budget_ms": -0.032
     },
     "talker_gate_up": {
      "bytes": 1409286144,
@@ -46,7 +50,9 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 6.1811,
      "bound": "bandwidth",
-     "budget_ms": 6.8679
+     "budget_ms": 6.8679,
+     "measured_ms": 6.5405,
+     "over_budget_ms": -0.3274
     },
     "talker_down": {
      "bytes": 704643072,
@@ -54,7 +60,9 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 3.0905,
      "bound": "bandwidth",
-     "budget_ms": 3.4339
+     "budget_ms": 3.4339,
+     "measured_ms": 3.1929,
+     "over_budget_ms": -0.241
     },
     "talker_head": {
      "bytes": 12582912,
@@ -62,13 +70,9 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 0.0552,
      "bound": "bandwidth",
-     "budget_ms": 0.0613
-    },
-    "talker_attention": {
-     "bytes": 25346048,
-     "floor_ms": 0.1112,
-     "bound": "bandwidth",
-     "budget_ms": 0.1235
+     "budget_ms": 0.0613,
+     "measured_ms": 0.0634,
+     "over_budget_ms": 0.0021
     },
     "predictor_qkv": {
      "bytes": 629145600,
@@ -76,7 +80,9 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 2.7594,
      "bound": "bandwidth",
-     "budget_ms": 3.066
+     "budget_ms": 3.066,
+     "measured_ms": 3.0926,
+     "over_budget_ms": 0.0266
     },
     "predictor_o": {
      "bytes": 314572800,
@@ -84,7 +90,9 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 1.3797,
      "bound": "bandwidth",
-     "budget_ms": 1.533
+     "budget_ms": 1.533,
+     "measured_ms": 1.5831,
+     "over_budget_ms": 0.0501
     },
     "predictor_gate_up": {
      "bytes": 943718400,
@@ -92,7 +100,9 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 4.1391,
      "bound": "bandwidth",
-     "budget_ms": 4.599
+     "budget_ms": 4.599,
+     "measured_ms": 4.2529,
+     "over_budget_ms": -0.3461
     },
     "predictor_down": {
      "bytes": 471859200,
@@ -100,7 +110,9 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 2.0696,
      "bound": "bandwidth",
-     "budget_ms": 2.2995
+     "budget_ms": 2.2995,
+     "measured_ms": 2.1716,
+     "over_budget_ms": -0.1279
     },
     "predictor_input": {
      "bytes": 62914560,
@@ -108,7 +120,9 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 0.2759,
      "bound": "bandwidth",
-     "budget_ms": 0.3066
+     "budget_ms": 0.3066,
+     "measured_ms": 0.3361,
+     "over_budget_ms": 0.0295
     },
     "predictor_heads": {
      "bytes": 62914560,
@@ -116,7 +130,9 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 0.2759,
      "bound": "bandwidth",
-     "budget_ms": 0.3066
+     "budget_ms": 0.3066,
+     "measured_ms": 0.3656,
+     "over_budget_ms": 0.059
     },
     "codec_upsampling": {
      "bytes": 7998976,
@@ -124,7 +140,9 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 0.0537,
      "bound": "compute",
-     "budget_ms": 0.0596
+     "budget_ms": 0.0596,
+     "measured_ms": 0.2183,
+     "over_budget_ms": 0.1587
     },
     "codec_transposed_convolutions": {
      "bytes": 5630976,
@@ -132,7 +150,9 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 0.1785,
      "bound": "compute",
-     "budget_ms": 0.1983
+     "budget_ms": 0.1983,
+     "measured_ms": 0.3005,
+     "over_budget_ms": 0.1022
     },
     "codec_residual_units": {
      "bytes": 4700160,
@@ -140,7 +160,9 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 1.071,
      "bound": "compute",
-     "budget_ms": 1.19
+     "budget_ms": 1.19,
+     "measured_ms": 1.513,
+     "over_budget_ms": 0.323
     },
     "codec_readout": {
      "bytes": 168,
@@ -148,7 +170,9 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 0.0004,
      "bound": "compute",
-     "budget_ms": 0.0005
+     "budget_ms": 0.0005,
+     "measured_ms": 0.0105,
+     "over_budget_ms": 0.01
     },
     "codec_transformer": {
      "bytes": 8060928,
@@ -156,7 +180,21 @@
      "flops_rate": 6100000000000.0,
      "floor_ms": 0.0594,
      "bound": "compute",
-     "budget_ms": 0.066
+     "budget_ms": 0.066,
+     "measured_ms": 0.3284,
+     "over_budget_ms": 0.2624
+    },
+    "attention": {
+     "bytes": 27783168,
+     "flops": 56492032,
+     "flops_rate": 6100000000000.0,
+     "floor_ms": 0.1219,
+     "bound": "bandwidth",
+     "budget_ms": 0.1354,
+     "floor_complete": false,
+     "missing": "98 launches per frame, each waiting for the one before: start and end of a launch, norm, rotary position and softmax. None of them has been timed on its own.",
+     "measured_ms": 1.3099,
+     "over_budget_ms": 1.1745
     }
    },
    "floor_ms": 24.791,
@@ -167,7 +205,11 @@
    "target_per_second": 36.303,
    "codec_ms_without_repeated_rows": 0.8133,
    "codec_ms_at_datasheet_rate": 0.5599,
-   "real_time_factor": 0.3099
+   "real_time_factor": 0.3099,
+   "measured_without_floor_ms": {
+    "sampler": 0.1983,
+    "small_kernels": 0.2008
+   }
   },
   {
    "metric": "first_audio",
@@ -178,7 +220,9 @@
      "flops": 236772655104,
      "floor_ms": 12.4173,
      "bound": "bandwidth",
-     "budget_ms": 13.7971
+     "budget_ms": 13.7971,
+     "measured_ms": 74.0711,
+     "over_budget_ms": 60.274
     },
     "predictor": {
      "bytes": 2485125120,
@@ -253,7 +297,8 @@
    "floor_ms_local_rates": 109.716,
    "roof_per_second": 9.165,
    "target_per_second": 8.249,
-   "prompt_tokens": 84
+   "prompt_tokens": 84,
+   "outdated": "The first block now has 2 frames."
   },
   {
    "metric": "first_audio_today",
@@ -303,7 +348,8 @@
    "floor_ms_local_rates": 206.952,
    "roof_per_second": 4.859,
    "target_per_second": 4.373,
-   "prompt_tokens": 84
+   "prompt_tokens": 84,
+   "outdated": "The first block now has 2 frames."
   }
  ],
  "end_to_end_target": {
@@ -312,5 +358,16 @@
   "start_ms": 27.966,
   "rtf": 0.344
  },
- "missing": "Baseline and profile, F32 rate with fused multiply-add. Without a size so far: sampling, normalization, Snake activations, the wait between dependent kernels, the codec's intermediate results in memory, and transport."
+ "missing": "F32 rate with fused multiply-add. Without a size so far: sampling, normalization, Snake activations, the wait between dependent kernels, the codec's intermediate results in memory, and transport.",
+ "measured": {
+  "commit": "8024d1f",
+  "text": "long",
+  "frames": 284,
+  "metrics": {
+   "frame_ms": 29.372,
+   "ttfa_ms": 138.762,
+   "start_ms": 138.762,
+   "rtf": 0.371
+  }
+ }
 }
