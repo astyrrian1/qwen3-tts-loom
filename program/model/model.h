@@ -31,13 +31,17 @@ extern const Index tts_model_size;
 [[loom::config("tts.decode_first_frames"),
   loom::where(loom::predicate::range(1, 16))]]
 extern const Index tts_decode_first_frames;
-// 0 = BF16 linear weights (default), 1 = load-time planar Q8-32 (i8 + f16).
+// 0 = BF16 (default), 1 = planar Q8-32 (i8 + f16), 2 = Talker 1.7B planar Q4_1-32 + Predictor/head Q8-32, 3 = Q4_1-32 + Q8-32 + FP16 Code2Wav heavy conv/pwconv, 4 = Q4_1-32 Talker+Predictor 5L + Q8-32 heads + FP16 Code2Wav.
 [[loom::config("tts.weight_quant"),
-  loom::where(loom::predicate::range(0, 1))]]
+  loom::where(loom::predicate::range(0, 4))]]
 extern const Index tts_weight_quant;
 
 constexpr long long q8_tensor_bytes(long long rows, long long cols) {
   return (rows * cols * 17) / 16;
+}
+
+constexpr long long q4_tensor_bytes(long long rows, long long cols) {
+  return (rows * cols * 5) / 8;
 }
 
 // --- Talker geometry (1.7B) ---------------------------------------------

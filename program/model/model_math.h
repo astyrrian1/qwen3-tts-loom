@@ -30,6 +30,7 @@ using Float2 = float __attribute__((ext_vector_type(2)));
 using Float4 = float __attribute__((ext_vector_type(4)));
 using Int4 = int __attribute__((ext_vector_type(4)));
 using Float8 = float __attribute__((ext_vector_type(8)));
+using Half4 = std::float16_t __attribute__((ext_vector_type(4)));
 using BFloat4 = std::bfloat16_t __attribute__((ext_vector_type(4)));
 using BFloat8 = std::bfloat16_t __attribute__((ext_vector_type(8)));
 using BFloat16 = std::bfloat16_t __attribute__((ext_vector_type(16)));

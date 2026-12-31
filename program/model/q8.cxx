@@ -114,9 +114,13 @@ template <loom::type::size_type TotalElems>
 TTS_DEFINE_PACK_Q8_KERNEL(qwen_tts_pack_q8_kernel_1048576, 1048576)
 TTS_DEFINE_PACK_Q8_KERNEL(qwen_tts_pack_q8_kernel_2097152, 2097152)
 TTS_DEFINE_PACK_Q8_KERNEL(qwen_tts_pack_q8_kernel_3145728, 3145728)
+#ifndef QWEN_TTS_OMIT_Q8_TALKER
 TTS_DEFINE_PACK_Q8_KERNEL(qwen_tts_pack_q8_kernel_4194304, 4194304)
+#endif
 TTS_DEFINE_PACK_Q8_KERNEL(qwen_tts_pack_q8_kernel_6291456, 6291456)
+#ifndef QWEN_TTS_OMIT_Q8_TALKER
 TTS_DEFINE_PACK_Q8_KERNEL(qwen_tts_pack_q8_kernel_12582912, 12582912)
+#endif
 
 // --- Portable Q8 dequantized dot helpers ---------------------------------
 
@@ -1030,7 +1034,9 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN>
 
 TTS_Q8_PLAIN_KERNEL(qwen_tts_lin_q8_plm_decode, 2048, 1024, 4, 4)
 TTS_Q8_PLAIN_KERNEL(qwen_tts_lin_q8_codec_head_decode, 3072, 2048, 4, 2)
+#ifndef QWEN_TTS_OMIT_Q8_TALKER
 TTS_Q8_PLAIN_KERNEL(qwen_tts_lin_q8_codec_head_06b_decode, 3072, 1024, 4, 4)
+#endif
 
 #define TTS_Q8_RESIDUAL_SQ_KERNEL(sym, RowsN, ColsN, Waves, NPartials)         \
   LOOM_DEVICE LOOM_TEMPLATE_DECL("tts." #sym)                                  \
@@ -1070,10 +1076,18 @@ TTS_Q8_PLAIN_KERNEL(qwen_tts_lin_q8_codec_head_06b_decode, 3072, 1024, 4, 4)
     loom::template_apply<sym##_impl>(input, weight, aux, output, sq_partials); \
   }
 
+#ifndef TTS_PRED_Q4
 TTS_Q8_RESIDUAL_SQ_KERNEL(qwen_tts_lin_q8_po_decode_sq, 1024, 2048, 4, 128)
+#endif
+#ifndef TTS_PRED_Q4
 TTS_Q8_RESIDUAL_SQ_KERNEL(qwen_tts_lin_q8_pdown_decode_sq, 1024, 3072, 4, 128)
+#endif
+#ifndef QWEN_TTS_OMIT_Q8_TALKER
 TTS_Q8_RESIDUAL_SQ_KERNEL(qwen_tts_lin_q8_o_decode_sq, 2048, 2048, 4, 256)
+#endif
+#ifndef QWEN_TTS_OMIT_Q8_TALKER
 TTS_Q8_RESIDUAL_SQ_KERNEL(qwen_tts_lin_q8_down_decode_sq, 2048, 6144, 4, 256)
+#endif
 
 #define TTS_Q8_QKV_KERNEL(sym, QRowsN, KVRowsN, ColsN, Waves, Rpw)             \
   LOOM_DEVICE LOOM_TEMPLATE_DECL("tts." #sym)                                  \
@@ -1122,8 +1136,12 @@ TTS_Q8_RESIDUAL_SQ_KERNEL(qwen_tts_lin_q8_down_decode_sq, 2048, 6144, 4, 256)
     loom::template_apply<sym##_impl>(input, qw, kw, vw, qo, ko, vo);           \
   }
 
+#ifndef QWEN_TTS_OMIT_Q8_TALKER
 TTS_Q8_QKV_KERNEL(qwen_tts_lin_q8_talker_qkv, 2048, 1024, 2048, 4, 2)
+#endif
+#ifndef TTS_PRED_Q4
 TTS_Q8_QKV_KERNEL(qwen_tts_lin_q8_pred_qkv, 2048, 1024, 1024, 4, 2)
+#endif
 
 #define TTS_Q8_NORM_QKV_KERNEL(sym, QRowsN, KVRowsN, ColsN, Waves, Rpw, NP)    \
   LOOM_DEVICE LOOM_TEMPLATE_DECL("tts." #sym)                                  \
@@ -1182,8 +1200,12 @@ TTS_Q8_QKV_KERNEL(qwen_tts_lin_q8_pred_qkv, 2048, 1024, 1024, 4, 2)
                                      qo, ko, vo);                              \
   }
 
+#ifndef QWEN_TTS_OMIT_Q8_TALKER
 TTS_Q8_NORM_QKV_KERNEL(qwen_tts_lin_q8_talker_qkv_norm, 2048, 1024, 2048, 4, 2, 256)
+#endif
+#ifndef TTS_PRED_Q4
 TTS_Q8_NORM_QKV_KERNEL(qwen_tts_lin_q8_pred_qkv_norm, 2048, 1024, 1024, 4, 2, 128)
+#endif
 
 #define TTS_Q8_NORM_GATEUP_SWIGLU_KERNEL(sym, RowsN, ColsN, Waves, Rpw, NP)    \
   LOOM_DEVICE LOOM_TEMPLATE_DECL("tts." #sym)                                  \
@@ -1227,8 +1249,12 @@ TTS_Q8_NORM_QKV_KERNEL(qwen_tts_lin_q8_pred_qkv_norm, 2048, 1024, 1024, 4, 2, 12
     loom::template_apply<sym##_impl>(input, ln_w, sq_partials, gw, uw, output);\
   }
 
+#ifndef QWEN_TTS_OMIT_Q8_TALKER
 TTS_Q8_NORM_GATEUP_SWIGLU_KERNEL(qwen_tts_lin_q8_talker_gateup_swiglu_norm, 6144, 2048, 4, 1, 256)
+#endif
+#ifndef TTS_PRED_Q4
 TTS_Q8_NORM_GATEUP_SWIGLU_KERNEL(qwen_tts_lin_q8_pred_gateup_swiglu_norm, 3072, 1024, 4, 1, 128)
+#endif
 
 // Inline-RMSNorm PLM decode (2048 x 1024, Q8)
 LOOM_DEVICE LOOM_TEMPLATE_DECL("tts.qwen_tts_lin_q8_plm_decode_norm")
@@ -1563,9 +1589,14 @@ void qwen_tts_lin_q8_mtp_m2(
     loom::template_apply<sym##_impl>(input, weight, aux, output);              \
   }
 
+#ifndef TTS_PRED_Q4
 TTS_Q8_RESIDUAL_M2_KERNEL(qwen_tts_lin_q8_po_m2, 1024, 2048, 2)
+#endif
+#ifndef TTS_PRED_Q4
 TTS_Q8_RESIDUAL_M2_KERNEL(qwen_tts_lin_q8_pdown_m2, 1024, 3072, 2)
+#endif
 
+#ifndef TTS_PRED_Q4
 LOOM_DEVICE LOOM_TEMPLATE_DECL("tts.qwen_tts_lin_q8_pred_qkv_m2")
 void qwen_tts_lin_q8_pred_qkv_m2_impl(
     loom::type::buffer<const BFloat> input,
@@ -1888,6 +1919,8 @@ void qwen_tts_lin_q8_pred_gateup_swiglu_m2(
   loom::template_apply<qwen_tts_lin_q8_pred_gateup_swiglu_m2_impl>(
       input, gw, uw, output);
 }
+#endif
+
 
 // --- Prefill Q8 f16 WMMA command kernels (wave32 gfx11, dynamic tokens) --
 
@@ -2194,10 +2227,18 @@ static loom::kernel::configuration config_q8_prefill() {
                                      token_arg);                               \
   }
 
+#ifndef QWEN_TTS_OMIT_Q8_TALKER
 TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_q, 2048, 2048, 0, 2)
+#endif
+#ifndef QWEN_TTS_OMIT_Q8_TALKER
 TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_kv, 1024, 2048, 0, 1)
+#endif
+#ifndef QWEN_TTS_OMIT_Q8_TALKER
 TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_o, 2048, 2048, 2, 2)
+#endif
+#ifndef QWEN_TTS_OMIT_Q8_TALKER
 TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_down, 2048, 6144, 2, 2)
+#endif
 TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_pq, 2048, 1024, 0, 2)
 TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_pkv, 1024, 1024, 0, 1)
 TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_po, 1024, 2048, 2, 1)
@@ -2494,7 +2535,9 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN>
     loom::template_apply<sym##_impl>(work, input, gw, uw, output, token_arg);  \
   }
 
+#ifndef QWEN_TTS_OMIT_Q8_TALKER
 TTS_Q8_GATEUP_PREFILL_KERNEL(qwen_tts_lin_q8_gateup_swiglu, 6144, 2048)
+#endif
 TTS_Q8_GATEUP_PREFILL_KERNEL(qwen_tts_lin_q8_pgateup_swiglu, 3072, 1024)
 
 #endif  // QWEN3_TTS_LOOM_Q8_CXX_
