@@ -150,7 +150,7 @@ def raw_request(url, payload, timeout=900):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:18080")
-    parser.add_argument("--preset", choices=["custom", "custom-0.6b", "voicedesign", "base", "base-0.6b"],
+    parser.add_argument("--preset", choices=["custom", "custom-0.6b", "custom-q8", "custom-0.6b-q8", "voicedesign", "base", "base-0.6b", "base-q8", "base-0.6b-q8"],
                         default="custom")
     parser.add_argument("--cases", default="short,medium,long")
     parser.add_argument("--manifest", default=str(ROOT / "test" / "tts_cases.json"))
@@ -182,15 +182,15 @@ def main():
     for name in selected:
         if name in DEFAULT_CASES:
             case = dict(DEFAULT_CASES[name])
-            if args.preset == "custom-0.6b":
-                case["preset"] = "custom-0.6b"
+            if args.preset in ("custom-0.6b", "custom-q8", "custom-0.6b-q8"):
+                case["preset"] = args.preset
             elif args.preset != "custom":
                 case = dict(case)
                 if args.preset == "voicedesign":
                     case["preset"] = "voicedesign"
                     case["voice"] = "design"
                     case["instructions"] = "A warm, dry, slightly sarcastic friend in her early thirties."
-                elif args.preset in ("base", "base-0.6b"):
+                elif args.preset in ("base", "base-0.6b", "base-q8", "base-0.6b-q8"):
                     case["preset"] = args.preset
                     case["voice"] = "reference"
                     case["instructions"] = ""

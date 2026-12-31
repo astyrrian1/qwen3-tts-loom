@@ -120,7 +120,7 @@ def save_wav(path, raw):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:18080")
-    parser.add_argument("--preset", choices=["custom", "custom-0.6b", "voicedesign", "base", "base-0.6b"],
+    parser.add_argument("--preset", choices=["custom", "custom-0.6b", "custom-q8", "custom-0.6b-q8", "voicedesign", "base", "base-0.6b", "base-q8", "base-0.6b-q8"],
                         default="custom")
     parser.add_argument("--ref-wav", default=str(ROOT / "voice" / "base" / "reference.wav"))
     parser.add_argument("--wav-out", default="")
@@ -145,7 +145,7 @@ def main():
     # accept idle/preparing here and require ready after the first synthesis.
     print(f"PASS model metadata ({args.preset}): kind=speech registration=ready")
 
-    if args.preset in ("custom", "custom-0.6b"):
+    if args.preset in ("custom", "custom-0.6b", "custom-q8", "custom-0.6b-q8"):
         status, headers, raw = synthesize(
             url, "Hi there, you absolute muppet.", "ryan",
             "Dry and sarcastic.")

@@ -93,8 +93,12 @@ def main():
                     jobs.append(("control", root, "vm:core", tag,
                                  f"{root}_m{model_size}_v{variant_type}",
                                  src, (model_size, variant_type, 0)))
-        jobs.append(("control", "speech_prepare_v2", "vm:core", "core_m0_q8",
-                     "speech_prepare_v2_m0_q8", "prepare", (0, 0, 1)))
+        for model_size in (0, 1):
+            for variant_type in (0, 2):
+                jobs.append(("control", "speech_prepare_v2", "vm:core",
+                             f"core_m{model_size}_v{variant_type}_q8",
+                             f"speech_prepare_v2_m{model_size}_v{variant_type}_q8",
+                             "prepare", (model_size, variant_type, 1)))
         for root in command_roots:
             jobs.append(("command", root, "link", "link", root, "commands", None))
 
