@@ -66,8 +66,10 @@ SpeechPrepareValue speech_prepare_v2(ConstBytes directory,
   ConstBytes model_scope =
       loom::buffer::root(loom::buffer::constant("model"));
   int model_source = source_scope(model_scope);
-  ConstBytes policy =
-      loom::buffer::root(loom::buffer::constant("weights.loom"));
+  int weight_quant = loom::index::cast<int>(tts_weight_quant);
+  ConstBytes policy = weight_quant == 1
+      ? loom::buffer::root(loom::buffer::constant("weights_q8.loom"))
+      : loom::buffer::root(loom::buffer::constant("weights.loom"));
   parameter(prefill_stage, c0, c0, model_source, policy);
   parameter(predictor_stage, c0, c0, model_source, policy);
   parameter(talker_stage, c0, c0, model_source, policy);

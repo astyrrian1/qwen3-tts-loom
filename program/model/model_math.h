@@ -22,6 +22,9 @@
 #include <stdfloat>
 
 using BFloat = std::bfloat16_t;
+using Half = std::float16_t;
+using Int8x8 = signed char __attribute__((ext_vector_type(8)));
+using Int8x16 = signed char __attribute__((ext_vector_type(16)));
 using Float4 = float __attribute__((ext_vector_type(4)));
 using Float8 = float __attribute__((ext_vector_type(8)));
 using BFloat4 = std::bfloat16_t __attribute__((ext_vector_type(4)));

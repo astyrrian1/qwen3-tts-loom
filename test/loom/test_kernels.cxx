@@ -11,6 +11,8 @@
 #include "../../program/model/codec.cxx"
 #include "../../program/model/base.cxx"
 
+#include "../../program/model/q8.cxx"
+
 static loom::kernel::configuration test_cast_config(Index count) {
   QWEN_TTS_LAUNCH_1024();
 }
@@ -875,4 +877,83 @@ void test_base_fc_06b_ref(loom::type::buffer<const BFloat> pooled,
       loom::view::store(static_cast<BFloat>(y), out, co);
     }
   }
+}
+
+// --- Track 1 Q8 unit test wrappers (pack + decode + edge cases) -----------
+
+[[loom::kernel(config_pack_q8), loom::symbol("test_pack_q8_1048576")]]
+void test_pack_q8_1048576(loom::type::buffer<unsigned char> dst,
+                          loom::type::buffer<const BFloat> src) {
+  pack_q8_32_body<1048576>(src, dst);
+}
+
+[[loom::kernel(config_pack_q8), loom::symbol("test_pack_q8_2097152")]]
+void test_pack_q8_2097152(loom::type::buffer<unsigned char> dst,
+                          loom::type::buffer<const BFloat> src) {
+  pack_q8_32_body<2097152>(src, dst);
+}
+
+[[loom::kernel(config_pack_q8), loom::symbol("test_pack_q8_3145728")]]
+void test_pack_q8_3145728(loom::type::buffer<unsigned char> dst,
+                          loom::type::buffer<const BFloat> src) {
+  pack_q8_32_body<3145728>(src, dst);
+}
+
+[[loom::kernel(config_pack_q8), loom::symbol("test_pack_q8_1024")]]
+void test_pack_q8_1024(loom::type::buffer<unsigned char> dst,
+                       loom::type::buffer<const BFloat> src) {
+  pack_q8_32_body<1024>(src, dst);
+}
+
+[[loom::kernel(config_pack_q8), loom::symbol("test_q8_edge_init")]]
+void test_q8_edge_init(loom::type::buffer<BFloat> w_bf16,
+                       loom::type::buffer<BFloat> x_bf16) {
+  // 16 x 64 matrix = 1024 elements (32 blocks):
+  //   rows 0..3: all zeros (tests 0/0 NaN guard)
+  //   rows 4..7: tiny sub-1e-4 values
+  //   rows 8..11: large values (+/- 127.0)
+  //   rows 12..15: mixed pseudo-random
+  auto wv = loom::buffer::view<1024>(w_bf16, {});
+  auto xv = loom::buffer::view<64>(x_bf16, {});
+  Index i = grid_index();
+  Index stride = grid_stride();
+  for (; i < Index{1024}; i = i + stride) {
+    loom::assume(loom::predicate::range(i, 0, 1023));
+    Index r = i / Index{64};
+    Index c = i % Index{64};
+    float val = 0.0f;
+    if (r < Index{4}) {
+      val = 0.0f;
+    } else if (r < Index{8}) {
+      float sign = ((c & Index{1}) == Index{0}) ? 1.0f : -1.0f;
+      val = sign * 1.0e-3f;
+    } else if (r < Index{12}) {
+      float sign = (((r + c) & Index{1}) == Index{0}) ? 1.0f : -1.0f;
+      val = sign * 127.0f;
+    } else {
+      int k = loom::index::cast<int>(i) * 17 + 5;
+      int m = (k % 251) - 125;
+      val = static_cast<float>(m) * 0.01f;
+    }
+    loom::view::store(static_cast<BFloat>(val), wv, i);
+  }
+  for (Index j = grid_index(); j < Index{64}; j = j + stride) {
+    loom::assume(loom::predicate::range(j, 0, 63));
+    int m = (loom::index::cast<int>(j) * 13 % 19) - 9;
+    loom::view::store(static_cast<BFloat>(static_cast<float>(m) * 0.1f), xv, j);
+  }
+}
+
+[[loom::kernel(config_pack_q8), loom::symbol("test_q8_edge_ref")]]
+void test_q8_edge_ref(loom::type::buffer<const BFloat> x,
+                      loom::type::buffer<const BFloat> w,
+                      loom::type::buffer<BFloat> y) {
+  linear_body<16, 64, false, 0>(x, w, x, x, y, Index{1});
+}
+
+[[loom::kernel(config_pack_q8), loom::symbol("test_q8_edge_prod")]]
+void test_q8_edge_prod(loom::type::buffer<const BFloat> x,
+                       loom::type::buffer<const unsigned char> wq,
+                       loom::type::buffer<BFloat> y) {
+  linear_q8_body<16, 64, false, 0>(x, wq, x, x, y, Index{1});
 }

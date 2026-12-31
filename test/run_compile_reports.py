@@ -92,7 +92,9 @@ def main():
                 for root, src in control_roots:
                     jobs.append(("control", root, "vm:core", tag,
                                  f"{root}_m{model_size}_v{variant_type}",
-                                 src, (model_size, variant_type)))
+                                 src, (model_size, variant_type, 0)))
+        jobs.append(("control", "speech_prepare_v2", "vm:core", "core_m0_q8",
+                     "speech_prepare_v2_m0_q8", "prepare", (0, 0, 1)))
         for root in command_roots:
             jobs.append(("command", root, "link", "link", root, "commands", None))
 
@@ -110,8 +112,10 @@ def main():
                    f"--output={artifact}", "--compile-report=summary",
                    f"--compile-report-output={report}", *extra]
         elif kind == "control":
-            extra = [f"--config=tts.variant_type={variant_type}",
-                     f"--config=tts.model_size={model_size}",
+            ms, vt, wq = cfg
+            extra = [f"--config=tts.variant_type={vt}",
+                     f"--config=tts.model_size={ms}",
+                     f"--config=tts.weight_quant={wq}",
                      "--config=tts.decode_first_frames=2"]
             report = out / "control" / f"{stem}.json"
             artifact = out / "control" / f"{stem}.out"
