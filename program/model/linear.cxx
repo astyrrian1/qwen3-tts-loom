@@ -229,6 +229,10 @@ void qwen_tts_linear_tile_fallback(
                         aux, output, tokens);
 }
 
+// Stores the rows of a 16-row tile from `tok_base` on. If the prompt is no
+// multiple of 16, the last tile starts early and repeats rows of the one before
+// it. Each row must be stored once: epilogue 2 adds in place in the prefill, so
+// a second store would add the projection twice.
 [[loom::inline]] void wmma_publish_tile(
     Index tokens, Index tok_base, Index row_base, Index origin_row,
     Index has_bias, Index epilogue,
@@ -423,24 +427,24 @@ template <int MTiles>
         loom::vector::fragment::store<loom::vector::fragment::role::result>(
             acc1, scratch, loom::type::indices{Index{0}, Index{0}}, tile_shape);
         lds_wg_barrier();
-        wmma_publish_tile(tokens, tok_base, row_base, origin1, has_bias,
-                          epilogue, bias, aux, scratch, ov, rows);
+        wmma_publish_tile(tokens, tok_base + Index{16}, row_base, origin1,
+                          has_bias, epilogue, bias, aux, scratch, ov, rows);
         lds_wg_barrier();
       }
       if (tok_base + Index{32} < tokens) {
         loom::vector::fragment::store<loom::vector::fragment::role::result>(
             acc2, scratch, loom::type::indices{Index{0}, Index{0}}, tile_shape);
         lds_wg_barrier();
-        wmma_publish_tile(tokens, tok_base, row_base, origin2, has_bias,
-                          epilogue, bias, aux, scratch, ov, rows);
+        wmma_publish_tile(tokens, tok_base + Index{32}, row_base, origin2,
+                          has_bias, epilogue, bias, aux, scratch, ov, rows);
         lds_wg_barrier();
       }
       if (tok_base + Index{48} < tokens) {
         loom::vector::fragment::store<loom::vector::fragment::role::result>(
             acc3, scratch, loom::type::indices{Index{0}, Index{0}}, tile_shape);
         lds_wg_barrier();
-        wmma_publish_tile(tokens, tok_base, row_base, origin3, has_bias,
-                          epilogue, bias, aux, scratch, ov, rows);
+        wmma_publish_tile(tokens, tok_base + Index{48}, row_base, origin3,
+                          has_bias, epilogue, bias, aux, scratch, ov, rows);
         lds_wg_barrier();
       }
     }

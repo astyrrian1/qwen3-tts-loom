@@ -436,6 +436,14 @@ void test_gemv_po_ref(loom::type::buffer<const BFloat> input,
   test_linear_scalar_ref<1024, 2048, 2>(input, weight, aux, output, tokens);
 }
 
+[[loom::kernel(test_config_scalar_lin), loom::symbol("test_gemv_o_ref")]]
+void test_gemv_o_ref(loom::type::buffer<const BFloat> input,
+                     loom::type::buffer<const BFloat> weight,
+                     loom::type::buffer<const BFloat> aux,
+                     loom::type::buffer<BFloat> output, Index tokens) {
+  test_linear_scalar_ref<2048, 2048, 2>(input, weight, aux, output, tokens);
+}
+
 [[loom::kernel(test_config_scalar_lin), loom::symbol("test_gemv_pdown_ref")]]
 void test_gemv_pdown_ref(loom::type::buffer<const BFloat> input,
                          loom::type::buffer<const BFloat> weight,

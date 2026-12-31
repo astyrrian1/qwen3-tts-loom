@@ -17,6 +17,7 @@ kernel.decl @test_sample_pred_prod() launch(%history: buffer, %codes: buffer, %l
 kernel.decl @test_sample_pred_ref() launch(%history: buffer, %codes: buffer, %logits: buffer, %output: buffer, %frame_i: i32, %greedy: i32, %seed_lo: i32, %seed_hi: i32, %current: i32, %arg: i32)
 kernel.decl @test_fill_pseudo_bf16(%count: index) launch(%out: buffer, %count: index, %salt: i32)
 kernel.decl @test_gemv_po_ref(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_gemv_o_ref(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
 kernel.decl @test_gemv_pdown_ref(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
 kernel.decl @test_gemv_plm_ref(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
 kernel.decl @test_gemv_kv_ref(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
@@ -994,6 +995,44 @@ check.case public @pass7_m2_predictor_gemvs_and_mtiles2_prefill {
   kernel.launch @test_gemv_2048x2048_ref[%t24](%x24, %w2048, %x24, %y24_ref, %t24) : [index](tensor<24x2048xbf16>, tensor<2048x2048xbf16>, tensor<24x2048xbf16>, tensor<24x2048xbf16>, index)
   kernel.launch @qwen_tts_lin_q[](%work, %x24, %w2048, %w2048, %x24, %y24_prod, %tok24) : [](tensor<64xi8>, tensor<24x2048xbf16>, tensor<2048x2048xbf16>, tensor<2048x2048xbf16>, tensor<24x2048xbf16>, tensor<24x2048xbf16>, i32)
   check.expect.approximate actual(%y24_prod) expected(%y24_ref) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<24x2048xbf16>, tensor<24x2048xbf16>
+  check.return
+}
+
+// The prefill adds a projection to the hidden state in place. With 39 and 103
+// tokens the last 16-row tile repeats rows 23..31 and 87..95 of the tile before
+// it; a row stored by both would get the projection twice. The rows after the
+// prompt must stay as they are.
+check.case public @prefill_residual_in_place {
+  %work = check.generate.fill value(0) : tensor<64xi8>
+  %x = check.generate.fill value(0.0) : tensor<103x2048xbf16>
+  %w = check.generate.fill value(0.0) : tensor<2048x2048xbf16>
+  %res = check.generate.fill value(0.0) : tensor<103x2048xbf16>
+  %ref39 = check.generate.fill value(0.0) : tensor<103x2048xbf16>
+  %out39 = check.generate.fill value(0.0) : tensor<103x2048xbf16>
+  %ref103 = check.generate.fill value(0.0) : tensor<103x2048xbf16>
+  %out103 = check.generate.fill value(0.0) : tensor<103x2048xbf16>
+  %nx = check.literal value(210944) : index
+  %nw = check.literal value(4194304) : index
+  %t39 = check.literal value(39) : index
+  %t103 = check.literal value(103) : index
+  %tok39 = check.literal value(39) : i32
+  %tok103 = check.literal value(103) : i32
+  %s1 = check.literal value(17) : i32
+  %s2 = check.literal value(27) : i32
+  %s3 = check.literal value(37) : i32
+  kernel.launch @test_fill_pseudo_bf16[%nx](%x, %nx, %s1) : [index](tensor<103x2048xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nx](%res, %nx, %s3) : [index](tensor<103x2048xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nx](%ref39, %nx, %s3) : [index](tensor<103x2048xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nx](%out39, %nx, %s3) : [index](tensor<103x2048xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nx](%ref103, %nx, %s3) : [index](tensor<103x2048xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nx](%out103, %nx, %s3) : [index](tensor<103x2048xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nw](%w, %nw, %s2) : [index](tensor<2048x2048xbf16>, index, i32)
+  kernel.launch @test_gemv_o_ref[%t39](%x, %w, %res, %ref39, %t39) : [index](tensor<103x2048xbf16>, tensor<2048x2048xbf16>, tensor<103x2048xbf16>, tensor<103x2048xbf16>, index)
+  kernel.launch @qwen_tts_lin_o[](%work, %x, %w, %w, %out39, %out39, %tok39) : [](tensor<64xi8>, tensor<103x2048xbf16>, tensor<2048x2048xbf16>, tensor<2048x2048xbf16>, tensor<103x2048xbf16>, tensor<103x2048xbf16>, i32)
+  check.expect.approximate actual(%out39) expected(%ref39) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<103x2048xbf16>, tensor<103x2048xbf16>
+  kernel.launch @test_gemv_o_ref[%t103](%x, %w, %res, %ref103, %t103) : [index](tensor<103x2048xbf16>, tensor<2048x2048xbf16>, tensor<103x2048xbf16>, tensor<103x2048xbf16>, index)
+  kernel.launch @qwen_tts_lin_o[](%work, %x, %w, %w, %out103, %out103, %tok103) : [](tensor<64xi8>, tensor<103x2048xbf16>, tensor<2048x2048xbf16>, tensor<2048x2048xbf16>, tensor<103x2048xbf16>, tensor<103x2048xbf16>, i32)
+  check.expect.approximate actual(%out103) expected(%ref103) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<103x2048xbf16>, tensor<103x2048xbf16>
   check.return
 }
 

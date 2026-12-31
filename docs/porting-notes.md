@@ -506,18 +506,17 @@ roster is lead/ada/grace/lin/it; the current hash is already acked by lead).
     median 1.21 (quips) to 2.27 (long bounded).
 - **Review lines (>10% WER):**
   - `num_02` "The code is 7-4-9-2, extension 305." → "The code is seven four
-    nine zero Pross Extensions three o five." WER 1.0. Investigation: prompt
-    tokens verified identical to HF (`/tokenize` exact); V1 oracle greedy for
-    the same text is clean ("The code is seven four nine two. Extension three
-    zero five."); our port matches frame0 all 16 codebooks and frame1
-    predictor codebooks 1–3, then takes the near-tie alternate at predictor
-    cb4/frame1 (oracle top-1 195 vs our 491, oracle margin **0.25**); the
-    divergence cascades through the talker's codec-embedding feedback. This
-    is the documented BF16 near-tie trajectory sensitivity, not a tokenizer
-    or prompt bug. Seed sensitivity diagnostic (0,1,7,1234,greedy) shows
-    similar variance on this digit-string line (e.g., seed 1234 gives "seven
-    four nine four. Extension three hundred five.", WER 0.167), which is why
-    it remains in the review set.
+    nine zero Pross Extensions three o five." WER 1.0. The cause was a fault
+    in the BF16 prefill, not a BF16 near-tie as this entry first said.
+    `qwen_tts_lin_o` and `qwen_tts_lin_down` add to the hidden state in place.
+    With more than 32 prompt tokens and no multiple of 16, the last tile
+    repeats rows of the tile before it, and these rows got the projection
+    twice: rows 23 to 31 of the 39 in this prompt. In layer 1 their stored V
+    values were 62 % off the original's F32 values (median of heads 0 to 2);
+    with each row stored once they are 1.1 % off, and the original's own BF16
+    run is 1.0 % off. Greedy tokens do not show this: at frame 1, codebook 4,
+    the original has an exact tie in BF16 on our CPU and takes 491, as the
+    faulty prefill did, and the corrected one takes 195.
   - `num_03` "It's 12:45 p.m., not 12:45 a.m. ..." → duplicated "P.M." token;
     WER 0.167. `num_04` "Use HTTPS, not HTTP; it's 2026." → "Use HTTP/1.1, not
     HTTP/2. It's pointy twenty-six." WER 0.833 (acronym pronunciation/ASR
