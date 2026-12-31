@@ -1054,14 +1054,19 @@ void qwen_tts_qkv_rope_attn_decode_wave32(
     float x1 = static_cast<float>(loom::view::load(kv_in_k, Index{0}, kbase + i1));
     float x2 = static_cast<float>(loom::view::load(kv_in_k, Index{0}, kbase + i2));
     float x3 = static_cast<float>(loom::view::load(kv_in_k, Index{0}, kbase + i3));
-    float sq_sum = loom::kernel::subgroup::reduce::addf(
-        x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3);
-    float inv = loom::scalar::rsqrtf(
-        sq_sum / static_cast<float>(kDecoderHeadDim) + 1.0e-6f);
+    // All inputs of this phase are requested together: one wait for memory.
     float w0 = static_cast<float>(loom::view::load(knw, i0));
     float w1 = static_cast<float>(loom::view::load(knw, i1));
     float w2 = static_cast<float>(loom::view::load(knw, i2));
     float w3 = static_cast<float>(loom::view::load(knw, i3));
+    Index d0 = sub_lane * Index{4};
+    loom::assume(loom::predicate::range(d0, 0, kDecoderHeadDim - 4));
+    BFloat4 vv = loom::vector::load<BFloat4>(
+        kv_in_v, loom::type::indices{Index{0}, kbase + d0});
+    float sq_sum = loom::kernel::subgroup::reduce::addf(
+        x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3);
+    float inv = loom::scalar::rsqrtf(
+        sq_sum / static_cast<float>(kDecoderHeadDim) + 1.0e-6f);
     float v0 = bf16_round(bf16_round(x0 * inv) * w0);
     float v1 = bf16_round(bf16_round(x1 * inv) * w1);
     float v2 = bf16_round(bf16_round(x2 * inv) * w2);
@@ -1096,10 +1101,6 @@ void qwen_tts_qkv_rope_attn_decode_wave32(
     loom::view::store(ko2, k_cur, i2);
     loom::view::store(ko3, k_cur, i3);
 
-    Index d0 = sub_lane * Index{4};
-    loom::assume(loom::predicate::range(d0, 0, kDecoderHeadDim - 4));
-    BFloat4 vv = loom::vector::load<BFloat4>(
-        kv_in_v, loom::type::indices{Index{0}, kbase + d0});
     loom::vector::store(vv, kv_rw,
                         loom::type::indices{Index{1}, kv_head, base_pos, d0});
     loom::vector::store(vv, v_cur, loom::type::indices{d0});
@@ -1112,14 +1113,14 @@ void qwen_tts_qkv_rope_attn_decode_wave32(
     float x1 = static_cast<float>(loom::view::load(qv, Index{0}, qbase + i1));
     float x2 = static_cast<float>(loom::view::load(qv, Index{0}, qbase + i2));
     float x3 = static_cast<float>(loom::view::load(qv, Index{0}, qbase + i3));
-    float sq_sum = loom::kernel::subgroup::reduce::addf(
-        x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3);
-    float inv = loom::scalar::rsqrtf(
-        sq_sum / static_cast<float>(kDecoderHeadDim) + 1.0e-6f);
     float w0 = static_cast<float>(loom::view::load(qnw, i0));
     float w1 = static_cast<float>(loom::view::load(qnw, i1));
     float w2 = static_cast<float>(loom::view::load(qnw, i2));
     float w3 = static_cast<float>(loom::view::load(qnw, i3));
+    float sq_sum = loom::kernel::subgroup::reduce::addf(
+        x0 * x0 + x1 * x1 + x2 * x2 + x3 * x3);
+    float inv = loom::scalar::rsqrtf(
+        sq_sum / static_cast<float>(kDecoderHeadDim) + 1.0e-6f);
     float v0 = bf16_round(bf16_round(x0 * inv) * w0);
     float v1 = bf16_round(bf16_round(x1 * inv) * w1);
     float v2 = bf16_round(bf16_round(x2 * inv) * w2);
@@ -1166,25 +1167,42 @@ void qwen_tts_qkv_rope_attn_decode_wave32(
   float l = 0.0f;
   Float4 acc = {0.0f, 0.0f, 0.0f, 0.0f};
 
-  for (Index j = split; j < base_pos; j = j + Index{4}) {
-    loom::assume(loom::predicate::range(j, 0, kContextCapacity - 1));
-    BFloat4 kraw = loom::vector::load<BFloat4>(
-        kv_ro, loom::type::indices{Index{0}, kv_head, j, d0});
-    BFloat4 vraw = loom::vector::load<BFloat4>(
-        kv_ro, loom::type::indices{Index{1}, kv_head, j, d0});
-    Float4 kf = loom::convert<Float4>(kraw);
-    Float4 vf = loom::convert<Float4>(vraw);
-    float dot = loom::kernel::subgroup::reduce::addf(
-        loom::vector::reduce::addf(qf * kf, 0.0f));
-    float score = bf16_round(bf16_round(dot) * 0.08838834764831845f);
-    float m_new = score > m ? score : m;
-    float alpha = (l > 0.0f) ? loom::scalar::expf(m - m_new) : 0.0f;
-    float p = loom::scalar::expf(score - m_new);
-    l = l * alpha + p;
-    Float4 av = alpha;
-    Float4 pv = p;
-    acc = vector_fmaf(vf, pv, acc * av);
-    m = m_new;
+  // A wave requests kAhead rows at once and waits for memory once per block
+  // instead of once per row. It still takes the rows one by one in the same
+  // order, so every sum keeps its bits.
+  constexpr int kAhead = 8;
+  for (Index first = split; first < base_pos;
+       first = first + Index{4 * kAhead}) {
+    Index last = base_pos - Index{1};
+    loom::assume(loom::predicate::range(last, 0, kContextCapacity - 1));
+    BFloat4 krows[kAhead];
+    BFloat4 vrows[kAhead];
+    [[loom::unroll]] for (int t = 0; t < kAhead; ++t) {
+      // Past the end this loads the last row again; it is not used below.
+      Index j = loom::index::min(first + Index{4 * t}, last);
+      loom::assume(loom::predicate::range(j, 0, kContextCapacity - 1));
+      krows[t] = loom::vector::load<BFloat4>(
+          kv_ro, loom::type::indices{Index{0}, kv_head, j, d0});
+      vrows[t] = loom::vector::load<BFloat4>(
+          kv_ro, loom::type::indices{Index{1}, kv_head, j, d0});
+    }
+    [[loom::unroll]] for (int t = 0; t < kAhead; ++t) {
+      if (first + Index{4 * t} < base_pos) {
+        Float4 kf = loom::convert<Float4>(krows[t]);
+        Float4 vf = loom::convert<Float4>(vrows[t]);
+        float dot = loom::kernel::subgroup::reduce::addf(
+            loom::vector::reduce::addf(qf * kf, 0.0f));
+        float score = bf16_round(bf16_round(dot) * 0.08838834764831845f);
+        float m_new = score > m ? score : m;
+        float alpha = (l > 0.0f) ? loom::scalar::expf(m - m_new) : 0.0f;
+        float p = loom::scalar::expf(score - m_new);
+        l = l * alpha + p;
+        Float4 av = alpha;
+        Float4 pv = p;
+        acc = vector_fmaf(vf, pv, acc * av);
+        m = m_new;
+      }
+    }
   }
 
   // Handle j == base_pos from LDS (no global fence needed).
