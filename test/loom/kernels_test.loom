@@ -1242,3 +1242,61 @@ check.case public @track4_06b_q8_talker_qkv_codec_head_and_sq_norm_parity {
   check.expect.approximate actual(%fc_q8) expected(%fc_ref) atol(2.5e-1) rtol(3.0e-2) nan(different) : tensor<1x3072xbf16>, tensor<1x3072xbf16>
   check.return
 }
+
+kernel.decl @test_pack_q8_4096() -> (buffer, buffer)
+kernel.decl @test_copy_bf16() -> (buffer, buffer, i32)
+kernel.decl @test_q8_pf_ref_n1_plain() -> (buffer, buffer, buffer, buffer, i32)
+kernel.decl @test_q8_pf_prod_n1_plain() -> (buffer, buffer, buffer, buffer, i32)
+kernel.decl @test_q8_pf_ref_n2_res() -> (buffer, buffer, buffer, buffer, i32)
+kernel.decl @test_q8_pf_prod_n2_res() -> (buffer, buffer, buffer, buffer, i32)
+
+check.case @q8_wmma_prefill_parity() {
+  %c1 = index.constant 1 : index
+  %c4096 = index.constant 4096 : index
+  %c5120 = index.constant 5120 : index
+  %s1 = arith.constant 101 : i32
+  %s2 = arith.constant 202 : i32
+  %s3 = arith.constant 303 : i32
+  %x = check.alloc : tensor<80x64xbf16>
+  %w = check.alloc : tensor<64x64xbf16>
+  %wq = check.alloc : tensor<4352xi8>
+  %aux_init = check.alloc : tensor<80x64xbf16>
+  %aux_ref = check.alloc : tensor<80x64xbf16>
+  %aux_q8 = check.alloc : tensor<80x64xbf16>
+  %y_ref = check.alloc : tensor<80x64xbf16>
+  %y_q8 = check.alloc : tensor<80x64xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%c5120](%x, %c5120, %s1) : [index](tensor<80x64xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%c4096](%w, %c4096, %s2) : [index](tensor<64x64xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%c5120](%aux_init, %c5120, %s3) : [index](tensor<80x64xbf16>, index, i32)
+  kernel.launch @test_pack_q8_4096[](%wq, %w) : [](tensor<4352xi8>, tensor<64x64xbf16>)
+
+  // tokens = 15 (small-M fallback)
+  %t15 = arith.constant 15 : i32
+  kernel.launch @test_q8_pf_ref_n1_plain[](%x, %w, %aux_init, %y_ref, %t15) : [](tensor<80x64xbf16>, tensor<64x64xbf16>, tensor<80x64xbf16>, tensor<80x64xbf16>, i32)
+  kernel.launch @test_q8_pf_prod_n1_plain[](%x, %wq, %aux_init, %y_q8, %t15) : [](tensor<80x64xbf16>, tensor<4352xi8>, tensor<80x64xbf16>, tensor<80x64xbf16>, i32)
+  check.expect.approximate actual(%y_q8) expected(%y_ref) atol(1.5e-1) rtol(2.0e-2) nan(different) : tensor<80x64xbf16>, tensor<80x64xbf16>
+
+  // tokens = 50 (clamped tail row 48..49, plain NTiles=1)
+  %t50 = arith.constant 50 : i32
+  kernel.launch @test_q8_pf_ref_n1_plain[](%x, %w, %aux_init, %y_ref, %t50) : [](tensor<80x64xbf16>, tensor<64x64xbf16>, tensor<80x64xbf16>, tensor<80x64xbf16>, i32)
+  kernel.launch @test_q8_pf_prod_n1_plain[](%x, %wq, %aux_init, %y_q8, %t50) : [](tensor<80x64xbf16>, tensor<4352xi8>, tensor<80x64xbf16>, tensor<80x64xbf16>, i32)
+  check.expect.approximate actual(%y_q8) expected(%y_ref) atol(1.5e-1) rtol(2.0e-2) nan(different) : tensor<80x64xbf16>, tensor<80x64xbf16>
+
+  // tokens = 80 (multi-M group 0..63 + clamped 64..79, in-place residual NTiles=2)
+  %t80 = arith.constant 80 : i32
+  %n5120 = arith.constant 5120 : i32
+  kernel.launch @test_copy_bf16[](%aux_init, %aux_ref, %n5120) : [](tensor<80x64xbf16>, tensor<80x64xbf16>, i32)
+  kernel.launch @test_copy_bf16[](%aux_init, %aux_q8, %n5120) : [](tensor<80x64xbf16>, tensor<80x64xbf16>, i32)
+  kernel.launch @test_q8_pf_ref_n2_res[](%x, %w, %aux_ref, %aux_ref, %t80) : [](tensor<80x64xbf16>, tensor<64x64xbf16>, tensor<80x64xbf16>, tensor<80x64xbf16>, i32)
+  kernel.launch @test_q8_pf_prod_n2_res[](%x, %wq, %aux_q8, %aux_q8, %t80) : [](tensor<80x64xbf16>, tensor<4352xi8>, tensor<80x64xbf16>, tensor<80x64xbf16>, i32)
+  check.expect.approximate actual(%aux_q8) expected(%aux_ref) atol(1.5e-1) rtol(2.0e-2) nan(different) : tensor<80x64xbf16>, tensor<80x64xbf16>
+
+  // tokens = 50 in-place residual NTiles=2 (verifies NO double-add on clamped tail rows 34..47!)
+  kernel.launch @test_copy_bf16[](%aux_init, %aux_ref, %n5120) : [](tensor<80x64xbf16>, tensor<80x64xbf16>, i32)
+  kernel.launch @test_copy_bf16[](%aux_init, %aux_q8, %n5120) : [](tensor<80x64xbf16>, tensor<80x64xbf16>, i32)
+  kernel.launch @test_q8_pf_ref_n2_res[](%x, %w, %aux_ref, %aux_ref, %t50) : [](tensor<80x64xbf16>, tensor<64x64xbf16>, tensor<80x64xbf16>, tensor<80x64xbf16>, i32)
+  kernel.launch @test_q8_pf_prod_n2_res[](%x, %wq, %aux_q8, %aux_q8, %t50) : [](tensor<80x64xbf16>, tensor<4352xi8>, tensor<80x64xbf16>, tensor<80x64xbf16>, i32)
+  check.expect.approximate actual(%aux_q8) expected(%aux_ref) atol(1.5e-1) rtol(2.0e-2) nan(different) : tensor<80x64xbf16>, tensor<80x64xbf16>
+
+  check.return
+}

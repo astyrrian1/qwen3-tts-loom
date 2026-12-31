@@ -957,3 +957,79 @@ void test_q8_edge_prod(loom::type::buffer<const BFloat> x,
                        loom::type::buffer<BFloat> y) {
   linear_q8_body<16, 64, false, 0>(x, wq, x, x, y, Index{1});
 }
+
+// --- Track 5 Q8 WMMA prefill parity tests (plain + residual, tail tokens) --
+
+template <loom::type::size_type RowsN, loom::type::size_type ColsN,
+          int Epilogue, int NTiles>
+[[loom::inline]] void test_q8_prefill_ref_body(
+    loom::type::buffer<const BFloat> x,
+    loom::type::buffer<const BFloat> w,
+    loom::type::buffer<const BFloat> aux,
+    loom::type::buffer<BFloat> y, int tokens_i) {
+  Index tokens = loom::index::cast(tokens_i);
+  linear_body<RowsN, ColsN, false, Epilogue>(x, w, aux, aux, y, tokens);
+}
+
+#define TTS_TEST_Q8_PREFILL_PAIR(TAG, RowsN, ColsN, Epilogue, NTiles)          \
+  [[loom::kernel(config_pack_q8), loom::symbol("test_q8_pf_ref_" TAG)]]        \
+  void test_q8_pf_ref_##TAG(loom::type::buffer<const BFloat> x,               \
+                            loom::type::buffer<const BFloat> w,               \
+                            loom::type::buffer<const BFloat> aux,             \
+                            loom::type::buffer<BFloat> y, int tokens_i) {     \
+    test_q8_prefill_ref_body<RowsN, ColsN, Epilogue, NTiles>(                 \
+        x, w, aux, y, tokens_i);                                              \
+  }                                                                           \
+  LOOM_DEVICE LOOM_TEMPLATE_DECL("tts.test_q8_pf_" TAG)                       \
+  void test_q8_pf_##TAG##_impl(loom::type::buffer<const BFloat> x,            \
+                               loom::type::buffer<const unsigned char> wq,    \
+                               loom::type::buffer<const BFloat> aux,          \
+                               loom::type::buffer<BFloat> y, int tokens_i);   \
+  LOOM_DEVICE LOOM_TEMPLATE_DEF(test_q8_pf_##TAG##_impl)                      \
+  [[loom::priority(1)]]                                                       \
+  void test_q8_pf_##TAG##_fb(loom::type::buffer<const BFloat> x,              \
+                             loom::type::buffer<const unsigned char> wq,      \
+                             loom::type::buffer<const BFloat> aux,            \
+                             loom::type::buffer<BFloat> y, int tokens_i) {    \
+    Index tokens = loom::index::cast(tokens_i);                               \
+    linear_q8_body<RowsN, ColsN, false, Epilogue>(x, wq, aux, aux, y, tokens);\
+  }                                                                           \
+  LOOM_DEVICE LOOM_TEMPLATE_DEF(test_q8_pf_##TAG##_impl)                      \
+  [[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]                 \
+  void test_q8_pf_##TAG##_w32(loom::type::buffer<const BFloat> x,             \
+                              loom::type::buffer<const unsigned char> wq,     \
+                              loom::type::buffer<const BFloat> aux,           \
+                              loom::type::buffer<BFloat> y, int tokens_i)     \
+      [[loom::where(loom::target::subgroup::size() == 32u)]] {                \
+    Index tokens = loom::index::cast(tokens_i);                               \
+    wmma_q8_prefill_dispatch<RowsN, ColsN, Epilogue, NTiles>(                 \
+        x, wq, aux, y, tokens);                                               \
+  }                                                                           \
+  [[loom::kernel(config_q8_prefill<RowsN, NTiles>),                           \
+    loom::symbol("test_q8_pf_prod_" TAG)]]                                    \
+  void test_q8_pf_prod_##TAG(loom::type::buffer<const BFloat> x,              \
+                             loom::type::buffer<const unsigned char> wq,      \
+                             loom::type::buffer<const BFloat> aux,            \
+                             loom::type::buffer<BFloat> y, int tokens_i) {    \
+    loom::template_apply<test_q8_pf_##TAG##_impl>(x, wq, aux, y, tokens_i);   \
+  }
+
+// Small 64x64 test shape (32-col blocks, NTiles=1 and NTiles=2, plain + residual)
+TTS_TEST_Q8_PREFILL_PAIR("n1_plain", 64, 64, 0, 1)
+TTS_TEST_Q8_PREFILL_PAIR("n2_res", 64, 64, 2, 2)
+[[loom::kernel(config_pack_q8), loom::symbol("test_pack_q8_4096")]]
+void test_pack_q8_4096(loom::type::buffer<unsigned char> dst,
+                       loom::type::buffer<const BFloat> src) {
+  pack_q8_32_body<4096>(src, dst);
+}
+[[loom::kernel(config_pack_q8), loom::symbol("test_copy_bf16")]]
+void test_copy_bf16(loom::type::buffer<const BFloat> src,
+                    loom::type::buffer<BFloat> dst, int n_i) {
+  Index n = loom::index::cast(n_i);
+  auto sv = loom::buffer::view<loom::type::dynamic>(src, loom::type::indices{n});
+  auto dv = loom::buffer::view<loom::type::dynamic>(dst, loom::type::indices{n});
+  for (Index i = grid_index(); i < n; i = i + grid_stride()) {
+    loom::assume(loom::predicate::lt(i, n));
+    loom::view::store(loom::view::load(sv, i), dv, i);
+  }
+}

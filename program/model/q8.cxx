@@ -1968,31 +1968,321 @@ void qwen_tts_lin_q8_pred_gateup_swiglu_m2(
       input, gw, uw, output);
 }
 
-// --- Prefill Q8 command kernels (dynamic token count) --------------------
+// --- Prefill Q8 f16 WMMA command kernels (wave32 gfx11, dynamic tokens) --
 
-#define TTS_Q8_PREFILL_KERNEL(sym, RowsN, ColsN, Epilogue)                     \
-  static loom::kernel::configuration config_##sym() { QWEN_TTS_LAUNCH_1024(); } \
-  [[loom::kernel(config_##sym), loom::symbol(#sym)]]                           \
+using Q8Half16 = std::float16_t __attribute__((ext_vector_type(16)));
+using Q8Float16 = float __attribute__((ext_vector_type(16)));
+
+template <loom::type::size_type RowsN, int Epilogue>
+[[loom::inline]] void wmma_q8_publish_tile(
+    Index tokens, Index tok_target, Index row_base, Index origin,
+    loom::type::buffer<const BFloat> aux,
+    loom::type::view<loom::type::shape<16, 16>, float> scratch,
+    loom::type::view<loom::type::shape<loom::type::dynamic, RowsN>, BFloat> ov,
+    Index lane) {
+  constexpr long long kRowsV = static_cast<long long>(RowsN);
+  auto av = loom::buffer::view<loom::type::dynamic, RowsN>(
+      aux, loom::type::indices{tokens});
+  for (Index i = lane; i < Index{256}; i = i + Index{32}) {
+    loom::assume(loom::predicate::range(i, 0, 255));
+    Index tr = i >> Index{4};
+    Index tc = i & Index{15};
+    Index global_row = origin + tr;
+    if (global_row >= tok_target && global_row < tokens) {
+      loom::assume(loom::predicate::range(global_row, 0, kMaxPromptTokens - 1));
+      Index global_col = row_base + tc;
+      loom::assume(loom::predicate::range(global_col, 0, kRowsV - 1));
+      float acc = loom::view::load(scratch, tr, tc);
+      float aval = (Epilogue == 2)
+                       ? static_cast<float>(loom::view::load(av, global_row, global_col))
+                       : 0.0f;
+      loom::view::store(linear_epilogue<false, Epilogue>(acc, 0.0f, aval),
+                        ov, global_row, global_col);
+    }
+  }
+}
+
+template <loom::type::size_type RowsN, loom::type::size_type ColsN,
+          int Epilogue, int NTiles, int MTiles>
+[[loom::inline]] void wmma_q8_prefill_wave32_body(
+    loom::type::buffer<const BFloat> input,
+    loom::type::buffer<const unsigned char> weight,
+    loom::type::buffer<const BFloat> aux,
+    loom::type::buffer<BFloat> output, Index tokens) {
+  constexpr long long kRowsV = static_cast<long long>(RowsN);
+  constexpr long long kColsV = static_cast<long long>(ColsN);
+  constexpr long long kBM = static_cast<long long>(MTiles) * 16;
+  constexpr long long kBN = static_cast<long long>(NTiles) * 16;
+  static_assert(kRowsV % kBN == 0, "RowsN must be divisible by NTiles*16");
+  static_assert(kColsV % 32 == 0, "ColsN must be divisible by 32");
+  static_assert(NTiles == 1 || NTiles == 2, "NTiles must be 1 or 2");
+  static_assert(MTiles == 2 || MTiles == 4, "MTiles must be 2 or 4");
+
+  loom::assume(loom::predicate::range(tokens, 16, kMaxPromptTokens));
+  auto iv = loom::buffer::view<loom::type::dynamic, ColsN>(
+      input, loom::type::indices{tokens});
+  auto wc = q8_codes_view<RowsN, ColsN>(weight);
+  auto ws = q8_scales_view<RowsN, ColsN>(weight);
+  auto ov = loom::buffer::view<loom::type::dynamic, RowsN>(
+      output, loom::type::indices{tokens});
+
+  constexpr long long kLdsPitch = 40;
+  auto* a_lds_p = loom::buffer::alloca<Half, loom::memory_space::workgroup, 16>(
+      Index{kBM * kLdsPitch});
+  auto* b_lds_p = loom::buffer::alloca<Half, loom::memory_space::workgroup, 16>(
+      Index{kBN * kLdsPitch});
+  auto a_lds_st = loom::buffer::view<MTiles * 16, kLdsPitch>(a_lds_p, {});
+  auto a_layout = loom::encoding::layout::strided(Index{kLdsPitch}, 1u);
+  auto a_lds = loom::buffer::view<MTiles * 16, 32>(a_lds_p, {}, a_layout);
+  auto b_lds_st = loom::buffer::view<NTiles * 16, kLdsPitch>(b_lds_p, {});
+  auto b_layout = loom::encoding::layout::strided(1u, Index{kLdsPitch});
+  auto b_lds = loom::buffer::view<32, NTiles * 16>(b_lds_p, {}, b_layout);
+  auto* c_lds_p = loom::buffer::alloca<float, loom::memory_space::workgroup, 16>(
+      Index{256});
+  auto c_lds = loom::buffer::view<16, 16>(c_lds_p, {});
+
+  Index lane = static_cast<Index>(loom::kernel::subgroup::lane_id());
+  loom::assume(loom::predicate::range(lane, 0, 31));
+  Index r_loc = lane >> Index{1};
+  Index kh = (lane & Index{1}) << Index{4};
+  loom::assume(loom::predicate::range(r_loc, 0, 15));
+  loom::assume(loom::predicate::range(kh, 0, 16));
+
+  Index m_tiles = (tokens + Index{kBM - 1}) / Index{kBM};
+  Index n_tiles = Index{kRowsV / kBN};
+  Index total = m_tiles * n_tiles;
+  Index task_stride = static_cast<Index>(loom::kernel::workgroup::count.x);
+  Index last_start = tokens - Index{16};
+  auto shape16 = loom::vector::fragment::shape<Index, Index>{Index{16}, Index{16}};
+  Float8 zero = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+
+  for (Index task = static_cast<Index>(loom::kernel::workgroup::id.x);
+       task < total; task = task + task_stride) {
+    loom::assume(loom::predicate::lt(task, total));
+    // M-fastest traversal: concurrent WGs share B weight rows in L2/MALL.
+    Index n_tile = task / m_tiles;
+    Index m_group = task % m_tiles;
+    Index row_base = n_tile * Index{kBN};
+    Index tok_base = m_group * Index{kBM};
+    loom::assume(loom::predicate::range(row_base, 0, kRowsV - kBN));
+
+    Index orig0 = loom::index::min(tok_base, last_start);
+    Index orig1 = loom::index::min(tok_base + Index{16}, last_start);
+    Index orig2 = loom::index::min(tok_base + Index{32}, last_start);
+    Index orig3 = loom::index::min(tok_base + Index{48}, last_start);
+    loom::assume(loom::predicate::range(orig0, 0, kMaxPromptTokens - 16));
+    loom::assume(loom::predicate::range(orig1, 0, kMaxPromptTokens - 16));
+    loom::assume(loom::predicate::range(orig2, 0, kMaxPromptTokens - 16));
+    loom::assume(loom::predicate::range(orig3, 0, kMaxPromptTokens - 16));
+
+    auto acc00 = loom::vector::fragment::attach<loom::vector::fragment::role::init>(zero, shape16);
+    auto acc10 = loom::vector::fragment::attach<loom::vector::fragment::role::init>(zero, shape16);
+    auto acc20 = loom::vector::fragment::attach<loom::vector::fragment::role::init>(zero, shape16);
+    auto acc30 = loom::vector::fragment::attach<loom::vector::fragment::role::init>(zero, shape16);
+    auto acc01 = loom::vector::fragment::attach<loom::vector::fragment::role::init>(zero, shape16);
+    auto acc11 = loom::vector::fragment::attach<loom::vector::fragment::role::init>(zero, shape16);
+    auto acc21 = loom::vector::fragment::attach<loom::vector::fragment::role::init>(zero, shape16);
+    auto acc31 = loom::vector::fragment::attach<loom::vector::fragment::role::init>(zero, shape16);
+
+    for (Index k = Index{0}; k < Index{kColsV}; k = k + Index{32}) {
+      loom::assume(loom::predicate::range(k, 0, kColsV - 32));
+      Index k_blk = k >> Index{5};
+      loom::assume(loom::predicate::range(k_blk, 0, kColsV / 32 - 1));
+      Index kc = k + kh;
+      loom::assume(loom::predicate::range(kc, 0, kColsV - 16));
+
+      // Stage dequantized Q8 weight tile [NTiles*16, 32] in f16 (int8 -> f16 exact mul).
+      [[loom::unroll]] for (int n = 0; n < NTiles; ++n) {
+        Index wr = row_base + Index{n * 16} + r_loc;
+        loom::assume(loom::predicate::range(wr, 0, kRowsV - 1));
+        Int8x16 q = loom::vector::load<Int8x16>(wc, loom::type::indices{wr, kc});
+        Half sc = loom::view::load(ws, wr, k_blk);
+        Q8Half16 sv = sc;
+        Q8Half16 bh = loom::convert<Q8Half16>(q) * sv;
+        loom::vector::store(bh, b_lds_st, loom::type::indices{Index{n * 16} + r_loc, kh});
+      }
+
+      // Stage converted activation tile [MTiles*16, 32] in f16.
+      {
+        Index ar0 = orig0 + r_loc;
+        loom::assume(loom::predicate::range(ar0, 0, kMaxPromptTokens - 1));
+        Q8Half16 ah0 = loom::convert<Q8Half16>(loom::convert<Q8Float16>(
+            loom::vector::load<BFloat16>(iv, loom::type::indices{ar0, kc})));
+        loom::vector::store(ah0, a_lds_st, loom::type::indices{r_loc, kh});
+        Index ar1 = orig1 + r_loc;
+        loom::assume(loom::predicate::range(ar1, 0, kMaxPromptTokens - 1));
+        Q8Half16 ah1 = loom::convert<Q8Half16>(loom::convert<Q8Float16>(
+            loom::vector::load<BFloat16>(iv, loom::type::indices{ar1, kc})));
+        loom::vector::store(ah1, a_lds_st, loom::type::indices{Index{16} + r_loc, kh});
+        if constexpr (MTiles == 4) {
+          Index ar2 = orig2 + r_loc;
+          loom::assume(loom::predicate::range(ar2, 0, kMaxPromptTokens - 1));
+          Q8Half16 ah2 = loom::convert<Q8Half16>(loom::convert<Q8Float16>(
+              loom::vector::load<BFloat16>(iv, loom::type::indices{ar2, kc})));
+          loom::vector::store(ah2, a_lds_st, loom::type::indices{Index{32} + r_loc, kh});
+          Index ar3 = orig3 + r_loc;
+          loom::assume(loom::predicate::range(ar3, 0, kMaxPromptTokens - 1));
+          Q8Half16 ah3 = loom::convert<Q8Half16>(loom::convert<Q8Float16>(
+              loom::vector::load<BFloat16>(iv, loom::type::indices{ar3, kc})));
+          loom::vector::store(ah3, a_lds_st, loom::type::indices{Index{48} + r_loc, kh});
+        }
+      }
+
+      lds_wave_fence();
+
+      // 2 K-substeps (16 each) x NTiles x MTiles WMMA.
+      [[loom::unroll]] for (int kk = 0; kk < 2; ++kk) {
+        Index k_sub = Index{kk * 16};
+        auto rhs0 = loom::vector::fragment::load<loom::vector::fragment::role::rhs, Q8Half16>(
+            b_lds, loom::type::indices{k_sub, Index{0}}, shape16);
+        auto lhs0 = loom::vector::fragment::load<loom::vector::fragment::role::lhs, Q8Half16>(
+            a_lds, loom::type::indices{Index{0}, k_sub}, shape16);
+        auto lhs1 = loom::vector::fragment::load<loom::vector::fragment::role::lhs, Q8Half16>(
+            a_lds, loom::type::indices{Index{16}, k_sub}, shape16);
+        acc00 = loom::vector::mma(lhs0, rhs0, acc00);
+        acc10 = loom::vector::mma(lhs1, rhs0, acc10);
+        if constexpr (NTiles == 2) {
+          auto rhs1 = loom::vector::fragment::load<loom::vector::fragment::role::rhs, Q8Half16>(
+              b_lds, loom::type::indices{k_sub, Index{16}}, shape16);
+          acc01 = loom::vector::mma(lhs0, rhs1, acc01);
+          acc11 = loom::vector::mma(lhs1, rhs1, acc11);
+          if constexpr (MTiles == 4) {
+            auto lhs2 = loom::vector::fragment::load<loom::vector::fragment::role::lhs, Q8Half16>(
+                a_lds, loom::type::indices{Index{32}, k_sub}, shape16);
+            auto lhs3 = loom::vector::fragment::load<loom::vector::fragment::role::lhs, Q8Half16>(
+                a_lds, loom::type::indices{Index{48}, k_sub}, shape16);
+            acc20 = loom::vector::mma(lhs2, rhs0, acc20);
+            acc30 = loom::vector::mma(lhs3, rhs0, acc30);
+            acc21 = loom::vector::mma(lhs2, rhs1, acc21);
+            acc31 = loom::vector::mma(lhs3, rhs1, acc31);
+          }
+        } else if constexpr (MTiles == 4) {
+          auto lhs2 = loom::vector::fragment::load<loom::vector::fragment::role::lhs, Q8Half16>(
+              a_lds, loom::type::indices{Index{32}, k_sub}, shape16);
+          auto lhs3 = loom::vector::fragment::load<loom::vector::fragment::role::lhs, Q8Half16>(
+              a_lds, loom::type::indices{Index{48}, k_sub}, shape16);
+          acc20 = loom::vector::mma(lhs2, rhs0, acc20);
+          acc30 = loom::vector::mma(lhs3, rhs0, acc30);
+        }
+      }
+
+      lds_wave_fence();
+    }
+
+    // Store tiles with race-free row guards for clamped tail tiles.
+#define TTS_Q8_PUB(ACC, TOK_T, ROW_OFF, ORIG)                                  \
+  do {                                                                         \
+    loom::vector::fragment::store<loom::vector::fragment::role::result>(       \
+        ACC, c_lds, loom::type::indices{Index{0}, Index{0}}, shape16);         \
+    lds_wave_fence();                                                          \
+    wmma_q8_publish_tile<RowsN, Epilogue>(                                     \
+        tokens, TOK_T, row_base + ROW_OFF, ORIG, aux, c_lds, ov, lane);        \
+    lds_wave_fence();                                                          \
+  } while (0)
+    TTS_Q8_PUB(acc00, tok_base, Index{0}, orig0);
+    if (tok_base + Index{16} < tokens)
+      TTS_Q8_PUB(acc10, tok_base + Index{16}, Index{0}, orig1);
+    if constexpr (MTiles == 4) {
+      if (tok_base + Index{32} < tokens)
+        TTS_Q8_PUB(acc20, tok_base + Index{32}, Index{0}, orig2);
+      if (tok_base + Index{48} < tokens)
+        TTS_Q8_PUB(acc30, tok_base + Index{48}, Index{0}, orig3);
+    }
+    if constexpr (NTiles == 2) {
+      TTS_Q8_PUB(acc01, tok_base, Index{16}, orig0);
+      if (tok_base + Index{16} < tokens)
+        TTS_Q8_PUB(acc11, tok_base + Index{16}, Index{16}, orig1);
+      if constexpr (MTiles == 4) {
+        if (tok_base + Index{32} < tokens)
+          TTS_Q8_PUB(acc21, tok_base + Index{32}, Index{16}, orig2);
+        if (tok_base + Index{48} < tokens)
+          TTS_Q8_PUB(acc31, tok_base + Index{48}, Index{16}, orig3);
+      }
+    }
+#undef TTS_Q8_PUB
+    (void)acc21;
+    (void)acc31;
+    (void)acc01;
+    (void)acc11;
+    (void)acc20;
+    (void)acc30;
+  }
+}
+
+template <loom::type::size_type RowsN, loom::type::size_type ColsN,
+          int Epilogue, int NTiles>
+[[loom::inline]] void wmma_q8_prefill_dispatch(
+    loom::type::buffer<const BFloat> input,
+    loom::type::buffer<const unsigned char> weight,
+    loom::type::buffer<const BFloat> aux,
+    loom::type::buffer<BFloat> output, Index tokens) {
+  if (tokens < Index{16}) {
+    linear_q8_body<RowsN, ColsN, false, Epilogue>(input, weight, aux, aux,
+                                                  output, tokens);
+  } else {
+    wmma_q8_prefill_wave32_body<RowsN, ColsN, Epilogue, NTiles, 4>(
+        input, weight, aux, output, tokens);
+  }
+}
+
+template <loom::type::size_type RowsN, int NTiles>
+static loom::kernel::configuration config_q8_prefill() {
+  unsigned wg = loom::target::subgroup::size();
+  constexpr unsigned kNTiles = static_cast<unsigned>(RowsN / (NTiles * 16));
+  constexpr unsigned kGroups = (kNTiles * 3u > 512u) ? 512u : (kNTiles * 3u);
+  return {{kGroups, 1u, 1u}, {wg, 1u, 1u}};
+}
+
+#define TTS_Q8_PREFILL_KERNEL(sym, RowsN, ColsN, Epilogue, NTiles)             \
+  LOOM_DEVICE LOOM_TEMPLATE_DECL("tts." #sym)                                  \
+  void sym##_impl(loom::type::buffer<unsigned char> work,                      \
+                  loom::type::buffer<const BFloat> input,                      \
+                  loom::type::buffer<const unsigned char> weight,              \
+                  loom::type::buffer<const BFloat> aux,                        \
+                  loom::type::buffer<BFloat> output, int token_arg);           \
+  LOOM_DEVICE LOOM_TEMPLATE_DEF(sym##_impl)                                    \
+  [[loom::priority(1)]]                                                        \
+  void sym##_fb(loom::type::buffer<unsigned char> work,                        \
+                loom::type::buffer<const BFloat> input,                        \
+                loom::type::buffer<const unsigned char> weight,                \
+                loom::type::buffer<const BFloat> aux,                          \
+                loom::type::buffer<BFloat> output, int token_arg) {            \
+    Index tokens = resolve_tokens(token_arg, work);                            \
+    linear_q8_body<RowsN, ColsN, false, Epilogue>(input, weight, aux, aux,     \
+                                                  output, tokens);             \
+  }                                                                            \
+  LOOM_DEVICE LOOM_TEMPLATE_DEF(sym##_impl)                                    \
+  [[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]                  \
+  void sym##_w32(loom::type::buffer<unsigned char> work,                       \
+                 loom::type::buffer<const BFloat> input,                       \
+                 loom::type::buffer<const unsigned char> weight,               \
+                 loom::type::buffer<const BFloat> aux,                         \
+                 loom::type::buffer<BFloat> output, int token_arg)             \
+      [[loom::where(loom::target::subgroup::size() == 32u)]] {                 \
+    Index tokens = resolve_tokens(token_arg, work);                            \
+    wmma_q8_prefill_dispatch<RowsN, ColsN, Epilogue, NTiles>(                  \
+        input, weight, aux, output, tokens);                                   \
+  }                                                                            \
+  [[loom::kernel(config_q8_prefill<RowsN, NTiles>), loom::symbol(#sym)]]       \
   void sym(loom::type::buffer<unsigned char> work,                             \
            loom::type::buffer<const BFloat> input,                             \
            loom::type::buffer<const unsigned char> weight,                     \
            loom::type::buffer<const BFloat> aux,                               \
            loom::type::buffer<BFloat> output, int token_arg) {                 \
-    Index tokens = resolve_tokens(token_arg, work);                            \
-    linear_q8_body<RowsN, ColsN, false, Epilogue>(input, weight, aux, aux,     \
-                                                  output, tokens);             \
+    loom::template_apply<sym##_impl>(work, input, weight, aux, output,         \
+                                     token_arg);                               \
   }
 
-TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_q, 2048, 2048, 0)
-TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_kv, 1024, 2048, 0)
-TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_o, 2048, 2048, 2)
-TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_gate, 6144, 2048, 0)
-TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_up, 6144, 2048, 0)
-TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_down, 2048, 6144, 2)
-TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_pq, 2048, 1024, 0)
-TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_pkv, 1024, 1024, 0)
-TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_po, 1024, 2048, 2)
-TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_pgate, 3072, 1024, 0)
-TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_pdown, 1024, 3072, 2)
+TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_q, 2048, 2048, 0, 2)
+TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_kv, 1024, 2048, 0, 1)
+TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_o, 2048, 2048, 2, 2)
+TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_gate, 6144, 2048, 0, 2)
+TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_up, 6144, 2048, 0, 2)
+TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_down, 2048, 6144, 2, 2)
+TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_pq, 2048, 1024, 0, 2)
+TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_pkv, 1024, 1024, 0, 1)
+TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_po, 1024, 2048, 2, 1)
+TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_pgate, 3072, 1024, 0, 2)
+TTS_Q8_PREFILL_KERNEL(qwen_tts_lin_q8_pdown, 1024, 3072, 2, 1)
 
 #endif  // QWEN3_TTS_LOOM_Q8_CXX_
