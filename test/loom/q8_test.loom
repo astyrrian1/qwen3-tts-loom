@@ -1,3 +1,5 @@
+kernel.decl @test_q8_gu_pf_ref() launch(%x: buffer, %gw: buffer, %uw: buffer, %y: buffer, %tokens: i32)
+kernel.decl @test_q8_gu_pf_prod() launch(%x: buffer, %gw: buffer, %uw: buffer, %y: buffer, %tokens: i32)
 kernel.decl @test_q8_pf_sc_n2_res() launch(%x: buffer, %wq: buffer, %aux: buffer, %y: buffer, %tokens: i32)
 kernel.decl @test_init_work_pos() launch(%work: buffer, %pos: i32)
 kernel.decl @test_fill_pseudo_bf16(%count: index) launch(%out: buffer, %count: index, %salt: i32)
@@ -296,5 +298,42 @@ check.case public @track5_q8_wmma_prefill_parity {
   check.expect.approximate actual(%wm_80) expected(%sc_80) atol(1.5e-2) rtol(1.5e-2) nan(different) : tensor<80x64xbf16>, tensor<80x64xbf16>
   check.expect.approximate actual(%wm_80) expected(%bf_80) atol(1.5e-1) rtol(2.0e-2) nan(different) : tensor<80x64xbf16>, tensor<80x64xbf16>
 
+  check.return
+}
+
+check.case public @track5_q8_gateup_swiglu_prefill_parity {
+  %c4096 = check.literal value(4096) : index
+  %c5120 = check.literal value(5120) : index
+  %s1 = check.literal value(17) : i32
+  %s2 = check.literal value(29) : i32
+  %s3 = check.literal value(43) : i32
+  %t15 = check.literal value(15) : i32
+  %t50 = check.literal value(50) : i32
+  %t80 = check.literal value(80) : i32
+  %x = check.generate.fill value(0.0) : tensor<80x64xbf16>
+  %wg = check.generate.fill value(0.0) : tensor<64x64xbf16>
+  %wu = check.generate.fill value(0.0) : tensor<64x64xbf16>
+  %gw = check.generate.fill value(0) : tensor<4352xi8>
+  %uw = check.generate.fill value(0) : tensor<4352xi8>
+  %r15 = check.generate.fill value(0.0) : tensor<80x64xbf16>
+  %p15 = check.generate.fill value(0.0) : tensor<80x64xbf16>
+  %r50 = check.generate.fill value(0.0) : tensor<80x64xbf16>
+  %p50 = check.generate.fill value(0.0) : tensor<80x64xbf16>
+  %r80 = check.generate.fill value(0.0) : tensor<80x64xbf16>
+  %p80 = check.generate.fill value(0.0) : tensor<80x64xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%c5120](%x, %c5120, %s1) : [index](tensor<80x64xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%c4096](%wg, %c4096, %s2) : [index](tensor<64x64xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%c4096](%wu, %c4096, %s3) : [index](tensor<64x64xbf16>, index, i32)
+  kernel.launch @test_pack_q8_4096[](%gw, %wg) : [](tensor<4352xi8>, tensor<64x64xbf16>)
+  kernel.launch @test_pack_q8_4096[](%uw, %wu) : [](tensor<4352xi8>, tensor<64x64xbf16>)
+  kernel.launch @test_q8_gu_pf_ref[](%x, %gw, %uw, %r15, %t15) : [](tensor<80x64xbf16>, tensor<4352xi8>, tensor<4352xi8>, tensor<80x64xbf16>, i32)
+  kernel.launch @test_q8_gu_pf_prod[](%x, %gw, %uw, %p15, %t15) : [](tensor<80x64xbf16>, tensor<4352xi8>, tensor<4352xi8>, tensor<80x64xbf16>, i32)
+  check.expect.approximate actual(%p15) expected(%r15) atol(1.5e-2) rtol(1.5e-2) nan(different) : tensor<80x64xbf16>, tensor<80x64xbf16>
+  kernel.launch @test_q8_gu_pf_ref[](%x, %gw, %uw, %r50, %t50) : [](tensor<80x64xbf16>, tensor<4352xi8>, tensor<4352xi8>, tensor<80x64xbf16>, i32)
+  kernel.launch @test_q8_gu_pf_prod[](%x, %gw, %uw, %p50, %t50) : [](tensor<80x64xbf16>, tensor<4352xi8>, tensor<4352xi8>, tensor<80x64xbf16>, i32)
+  check.expect.approximate actual(%p50) expected(%r50) atol(1.5e-2) rtol(1.5e-2) nan(different) : tensor<80x64xbf16>, tensor<80x64xbf16>
+  kernel.launch @test_q8_gu_pf_ref[](%x, %gw, %uw, %r80, %t80) : [](tensor<80x64xbf16>, tensor<4352xi8>, tensor<4352xi8>, tensor<80x64xbf16>, i32)
+  kernel.launch @test_q8_gu_pf_prod[](%x, %gw, %uw, %p80, %t80) : [](tensor<80x64xbf16>, tensor<4352xi8>, tensor<4352xi8>, tensor<80x64xbf16>, i32)
+  check.expect.approximate actual(%p80) expected(%r80) atol(1.5e-2) rtol(1.5e-2) nan(different) : tensor<80x64xbf16>, tensor<80x64xbf16>
   check.return
 }

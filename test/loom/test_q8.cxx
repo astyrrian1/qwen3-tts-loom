@@ -191,3 +191,41 @@ void test_q8_pf_sc_n2_res(loom::type::buffer<const BFloat> x,
   Index tokens = loom::index::cast(tokens_i);
   linear_q8_body<64, 64, false, 2>(x, wq, aux, aux, y, tokens);
 }
+
+[[loom::kernel(config_pack_q8), loom::symbol("test_q8_gu_pf_ref")]]
+void test_q8_gu_pf_ref(loom::type::buffer<const BFloat> x,
+                       loom::type::buffer<const unsigned char> gw,
+                       loom::type::buffer<const unsigned char> uw,
+                       loom::type::buffer<BFloat> y, int tokens_i) {
+  linear_q8_gateup_swiglu_prefill_fb_body<64, 64>(x, gw, uw, y, loom::index::cast(tokens_i));
+}
+
+LOOM_DEVICE LOOM_TEMPLATE_DECL("tts.test_q8_gu_pf")
+void test_q8_gu_pf_impl(loom::type::buffer<const BFloat> x,
+                        loom::type::buffer<const unsigned char> gw,
+                        loom::type::buffer<const unsigned char> uw,
+                        loom::type::buffer<BFloat> y, int tokens_i);
+LOOM_DEVICE LOOM_TEMPLATE_DEF(test_q8_gu_pf_impl)
+[[loom::priority(1)]]
+void test_q8_gu_pf_fb(loom::type::buffer<const BFloat> x,
+                      loom::type::buffer<const unsigned char> gw,
+                      loom::type::buffer<const unsigned char> uw,
+                      loom::type::buffer<BFloat> y, int tokens_i) {
+  linear_q8_gateup_swiglu_prefill_fb_body<64, 64>(x, gw, uw, y, loom::index::cast(tokens_i));
+}
+LOOM_DEVICE LOOM_TEMPLATE_DEF(test_q8_gu_pf_impl)
+[[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]
+void test_q8_gu_pf_w32(loom::type::buffer<const BFloat> x,
+                       loom::type::buffer<const unsigned char> gw,
+                       loom::type::buffer<const unsigned char> uw,
+                       loom::type::buffer<BFloat> y, int tokens_i)
+    [[loom::where(loom::target::subgroup::size() == 32u)]] {
+  wmma_q8_gateup_swiglu_prefill_w32_body<64, 64>(x, gw, uw, y, loom::index::cast(tokens_i));
+}
+[[loom::kernel(config_q8_prefill<64, 1>), loom::symbol("test_q8_gu_pf_prod")]]
+void test_q8_gu_pf_prod(loom::type::buffer<const BFloat> x,
+                        loom::type::buffer<const unsigned char> gw,
+                        loom::type::buffer<const unsigned char> uw,
+                        loom::type::buffer<BFloat> y, int tokens_i) {
+  loom::template_apply<test_q8_gu_pf_impl>(x, gw, uw, y, tokens_i);
+}

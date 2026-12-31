@@ -560,13 +560,9 @@ void qwen_tts_prefill_06b(
           loom::command::base(ow), hidden_const, hidden, -1);
       loom::kernel::launch<qwen_tts_pred_rmsnorm>(
           work, hidden_const, loom::command::base(ln2), normed, -1);
-      loom::kernel::launch<qwen_tts_lin_q8_pgate>(
-          work, normed_const, loom::command::base(gw), hidden_const, gate_buf, -1);
-      loom::kernel::launch<qwen_tts_lin_q8_pgate>(
-          work, normed_const, loom::command::base(uw), hidden_const, up_buf, -1);
-      loom::kernel::launch<qwen_tts_pred_swiglu>(
-          work, loom::buffer::cast<const BFloat>(gate_buf),
-          loom::buffer::cast<const BFloat>(up_buf), fc_buf, -1);
+      loom::kernel::launch<qwen_tts_lin_q8_pgateup_swiglu>(
+          work, normed_const, loom::command::base(gw), loom::command::base(uw),
+          fc_buf, -1);
       loom::kernel::launch<qwen_tts_lin_q8_pdown>(
           work, loom::buffer::cast<const BFloat>(fc_buf),
           loom::command::base(dw), hidden_const, hidden, -1);
