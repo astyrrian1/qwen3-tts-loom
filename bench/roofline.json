@@ -1,0 +1,191 @@
+{
+ "scope": "Estimate on paper. No profile of this port exists yet.",
+ "device": "gfx1151",
+ "source": "https://github.com/loom-fun/loom-skills/blob/115655e4c1b4433520d5fdc50bf75b4087c05418/skills/loom-roofline/roofline.py#L426-L449",
+ "power_mode": "85 W",
+ "bandwidth_Bps": 228000000000.0,
+ "bf16_flops_per_second": 43800000000000.0,
+ "f32_flops_per_second": 6100000000000.0,
+ "local_rates": {
+  "bandwidth_Bps": 226700000000.0,
+  "bf16_flops_per_second": 39500000000000.0,
+  "power": "66 to 69 W"
+ },
+ "basis": "Bytes and FLOPs from the tensor shapes and the order of the programs. loom-roofline has no F32 rate, so that one was measured on this machine with multiply and add as two instructions. It is the best of one simple loop, and the hardware may do more. Every predictor pass reads its weights from memory: they are five times the size of the 32 MB cache. The codec's repeated rows count as required, because without them long texts would no longer give the same PCM.",
+ "rows": [
+  {
+   "metric": "frame",
+   "step": "80 ms of audio in the middle of the long text (position 221)",
+   "buckets": {
+    "talker": {
+     "bytes": 2831155200,
+     "flops": 2831155200,
+     "flops_rate": 6100000000000.0,
+     "floor_ms": 12.4173,
+     "bound": "bandwidth"
+    },
+    "talker_kv": {
+     "bytes": 25346048,
+     "floor_ms": 0.1112,
+     "bound": "bandwidth"
+    },
+    "predictor": {
+     "bytes": 2485125120,
+     "flops": 2650800128,
+     "flops_rate": 6100000000000.0,
+     "floor_ms": 10.8997,
+     "bound": "bandwidth"
+    },
+    "codec": {
+     "bytes": 26391208,
+     "flops": 8314003968,
+     "flops_rate": 6100000000000.0,
+     "floor_ms": 1.363,
+     "bound": "compute"
+    }
+   },
+   "floor_ms": 24.791,
+   "budget_ms": 27.546,
+   "floor_ms_local_rates": 24.925,
+   "roof_per_second": 40.337,
+   "target_per_second": 36.303,
+   "codec_ms_without_repeated_rows": 0.8133,
+   "codec_ms_at_datasheet_rate": 0.5599,
+   "real_time_factor": 0.3099
+  },
+  {
+   "metric": "first_audio_short",
+   "step": "prefill, 8 frames and the first codec call",
+   "buckets": {
+    "prefill": {
+     "bytes": 2831155200,
+     "flops": 95844040704,
+     "floor_ms": 12.4173,
+     "bound": "bandwidth"
+    },
+    "talker": {
+     "bytes": 22649241600,
+     "flops": 22649241600,
+     "flops_rate": 6100000000000.0,
+     "floor_ms": 99.3388,
+     "bound": "bandwidth"
+    },
+    "talker_kv": {
+     "bytes": 34406400,
+     "floor_ms": 0.1509,
+     "bound": "bandwidth"
+    },
+    "predictor": {
+     "bytes": 19881000960,
+     "flops": 21206401024,
+     "flops_rate": 6100000000000.0,
+     "floor_ms": 87.1974,
+     "bound": "bandwidth"
+    },
+    "codec": {
+     "bytes": 422259328,
+     "flops": 39671267328,
+     "flops_rate": 6100000000000.0,
+     "floor_ms": 6.5035,
+     "bound": "compute"
+    }
+   },
+   "floor_ms": 205.608,
+   "budget_ms": 228.453,
+   "floor_ms_local_rates": 206.75,
+   "roof_per_second": 4.864,
+   "target_per_second": 4.377,
+   "prompt_tokens": 34
+  },
+  {
+   "metric": "first_audio_medium",
+   "step": "prefill, 8 frames and the first codec call",
+   "buckets": {
+    "prefill": {
+     "bytes": 2831155200,
+     "flops": 135304052736,
+     "floor_ms": 12.4173,
+     "bound": "bandwidth"
+    },
+    "talker": {
+     "bytes": 22649241600,
+     "flops": 22649241600,
+     "flops_rate": 6100000000000.0,
+     "floor_ms": 99.3388,
+     "bound": "bandwidth"
+    },
+    "talker_kv": {
+     "bytes": 47251456,
+     "floor_ms": 0.2072,
+     "bound": "bandwidth"
+    },
+    "predictor": {
+     "bytes": 19881000960,
+     "flops": 21206401024,
+     "flops_rate": 6100000000000.0,
+     "floor_ms": 87.1974,
+     "bound": "bandwidth"
+    },
+    "codec": {
+     "bytes": 422259328,
+     "flops": 39671267328,
+     "flops_rate": 6100000000000.0,
+     "floor_ms": 6.5035,
+     "bound": "compute"
+    }
+   },
+   "floor_ms": 205.664,
+   "budget_ms": 228.516,
+   "floor_ms_local_rates": 206.806,
+   "roof_per_second": 4.862,
+   "target_per_second": 4.376,
+   "prompt_tokens": 48
+  },
+  {
+   "metric": "first_audio_long",
+   "step": "prefill, 8 frames and the first codec call",
+   "buckets": {
+    "prefill": {
+     "bytes": 2831155200,
+     "flops": 236772655104,
+     "floor_ms": 12.4173,
+     "bound": "bandwidth"
+    },
+    "talker": {
+     "bytes": 22649241600,
+     "flops": 22649241600,
+     "flops_rate": 6100000000000.0,
+     "floor_ms": 99.3388,
+     "bound": "bandwidth"
+    },
+    "talker_kv": {
+     "bytes": 80281600,
+     "floor_ms": 0.3521,
+     "bound": "bandwidth"
+    },
+    "predictor": {
+     "bytes": 19881000960,
+     "flops": 21206401024,
+     "flops_rate": 6100000000000.0,
+     "floor_ms": 87.1974,
+     "bound": "bandwidth"
+    },
+    "codec": {
+     "bytes": 422259328,
+     "flops": 39671267328,
+     "flops_rate": 6100000000000.0,
+     "floor_ms": 6.5035,
+     "bound": "compute"
+    }
+   },
+   "floor_ms": 205.809,
+   "budget_ms": 228.677,
+   "floor_ms_local_rates": 206.952,
+   "roof_per_second": 4.859,
+   "target_per_second": 4.373,
+   "prompt_tokens": 84
+  }
+ ],
+ "end_to_end_target": null,
+ "missing": "Baseline and profile, F32 rate with fused multiply-add, sampling, normalization, Snake activations, the codec's intermediate results in memory, scheduling and transport."
+}
