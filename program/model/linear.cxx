@@ -2767,39 +2767,33 @@ template <loom::type::size_type RowsN, loom::type::size_type ColsN,
       loom::vector::load<BFloat8>(iv, loom::type::indices{Index{0}, c3}),
       loom::vector::load<BFloat8>(lnv, loom::type::indices{c3}), inv_vec);
   Float8 zero = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
-  for (Index row_base = global_wave * Index{4}; row_base < Index{kRowsV};
-       row_base = row_base + wave_stride * Index{4}) {
-    Index r0 = row_base, r1 = row_base + Index{1}, r2 = row_base + Index{2}, r3 = row_base + Index{3};
-    loom::assume(loom::predicate::range(r0, 0, kRowsV - 4));
-    loom::assume(loom::predicate::range(r1, 1, kRowsV - 3));
-    loom::assume(loom::predicate::range(r2, 2, kRowsV - 2));
-    loom::assume(loom::predicate::range(r3, 3, kRowsV - 1));
-    Float8 s0 = zero, s1 = zero, s2 = zero, s3 = zero;
-    s0 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r0, c0})), xf0, s0);
-    s1 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r1, c0})), xf0, s1);
-    s2 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r2, c0})), xf0, s2);
-    s3 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r3, c0})), xf0, s3);
-    s0 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r0, c1})), xf1, s0);
-    s1 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r1, c1})), xf1, s1);
-    s2 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r2, c1})), xf1, s2);
-    s3 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r3, c1})), xf1, s3);
-    s0 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r0, c2})), xf2, s0);
-    s1 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r1, c2})), xf2, s1);
-    s2 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r2, c2})), xf2, s2);
-    s3 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r3, c2})), xf2, s3);
-    s0 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r0, c3})), xf3, s0);
-    s1 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r1, c3})), xf3, s1);
-    s2 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r2, c3})), xf3, s2);
-    s3 = loom::vector::fmaf(loom::convert<Float8>(loom::vector::load<BFloat8>(wv, loom::type::indices{r3, c3})), xf3, s3);
+  for (Index row_base = global_wave * Index{2}; row_base < Index{kRowsV};
+       row_base = row_base + wave_stride * Index{2}) {
+    Index r0 = row_base, r1 = row_base + Index{1};
+    loom::assume(loom::predicate::range(r0, 0, kRowsV - 2));
+    loom::assume(loom::predicate::range(r1, 1, kRowsV - 1));
+    Float8 s0 = zero, s1 = zero;
+    BFloat8 w00 = loom::vector::load<BFloat8>(wv, loom::type::indices{r0, c0});
+    BFloat8 w10 = loom::vector::load<BFloat8>(wv, loom::type::indices{r1, c0});
+    BFloat8 w01 = loom::vector::load<BFloat8>(wv, loom::type::indices{r0, c1});
+    BFloat8 w11 = loom::vector::load<BFloat8>(wv, loom::type::indices{r1, c1});
+    s0 = loom::vector::fmaf(loom::convert<Float8>(w00), xf0, s0);
+    s1 = loom::vector::fmaf(loom::convert<Float8>(w10), xf0, s1);
+    BFloat8 w02 = loom::vector::load<BFloat8>(wv, loom::type::indices{r0, c2});
+    BFloat8 w12 = loom::vector::load<BFloat8>(wv, loom::type::indices{r1, c2});
+    s0 = loom::vector::fmaf(loom::convert<Float8>(w01), xf1, s0);
+    s1 = loom::vector::fmaf(loom::convert<Float8>(w11), xf1, s1);
+    BFloat8 w03 = loom::vector::load<BFloat8>(wv, loom::type::indices{r0, c3});
+    BFloat8 w13 = loom::vector::load<BFloat8>(wv, loom::type::indices{r1, c3});
+    s0 = loom::vector::fmaf(loom::convert<Float8>(w02), xf2, s0);
+    s1 = loom::vector::fmaf(loom::convert<Float8>(w12), xf2, s1);
+    s0 = loom::vector::fmaf(loom::convert<Float8>(w03), xf3, s0);
+    s1 = loom::vector::fmaf(loom::convert<Float8>(w13), xf3, s1);
     float a0 = loom::kernel::subgroup::reduce::addf(loom::vector::reduce::addf(s0, 0.0f));
     float a1 = loom::kernel::subgroup::reduce::addf(loom::vector::reduce::addf(s1, 0.0f));
-    float a2 = loom::kernel::subgroup::reduce::addf(loom::vector::reduce::addf(s2, 0.0f));
-    float a3 = loom::kernel::subgroup::reduce::addf(loom::vector::reduce::addf(s3, 0.0f));
     if (sub_lane == Index{0}) {
       loom::view::store(static_cast<BFloat>(a0), ov, Index{0}, r0);
       loom::view::store(static_cast<BFloat>(a1), ov, Index{0}, r1);
-      loom::view::store(static_cast<BFloat>(a2), ov, Index{0}, r2);
-      loom::view::store(static_cast<BFloat>(a3), ov, Index{0}, r3);
     }
   }
 }
@@ -2942,7 +2936,7 @@ void qwen_tts_lin_plm_decode_norm_w32(
       input, ln_w, sq_partials, weight, output);
 }
 
-[[loom::kernel(config_decode_gemv<4, 4, 2048>),
+[[loom::kernel(config_decode_gemv<4, 2, 2048>),
   loom::symbol("qwen_tts_lin_plm_decode_norm")]]
 void qwen_tts_lin_plm_decode_norm(
     loom::type::buffer<const BFloat> input,
