@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 """Compile report sweep for Qwen3-TTS kernels, control roots (m0/m1 x v0/v2, wq 0..4),
-all 4 command source variants, command links, and loom-lint on all 5 weights*.loom policies."""
+all 4 command source variants, command links, and loom-lint on all 5 weights*.loom policies.
+
+A GPU kernel that spills registers or uses private memory counts as a failure.
+"""
 
 import argparse
 import concurrent.futures
+import json
 import os
 import pathlib
 import re
@@ -25,11 +29,19 @@ COMMAND_SOURCES = [
     ("commands_q4_c16", "program/model/commands_q4_c16.cxx"),
     ("commands_q4_c16_p4", "program/model/commands_q4_c16_p4.cxx"),
 ]
+SPILLS = ("allocation_spill_count", "allocation_materialized_spill_store_bytes",
+          "allocation_materialized_reload_bytes", "private_memory_bytes")
 
 
 def run(cmd, cwd=ROOT, timeout=1800):
     return subprocess.run(cmd, cwd=cwd, text=True, capture_output=True,
                           timeout=timeout)
+
+
+def spills(report):
+    """One line for each kernel of a GPU report and each kind of spill or private memory in it."""
+    rows = json.loads(report.read_text())["entries"]["rows"]
+    return "".join(f"{row['function']}: {key} {row[key]}\n" for row in rows for key in SPILLS if row[key])
 
 
 def main():
@@ -99,7 +111,7 @@ def main():
     base_k, base_c = cmd_roots_by_name["commands"]
     for root in base_k:
         for target in targets:
-            tag = "gpu" if target.startswith("amdgpu") else target.split(":")[-1]
+            tag = target.split(":")[-1]
             jobs.append(("kernel", root, target, tag, f"{root}_{tag}", linked_cmds["commands"], None))
     seen_variant_roots = set(base_k)
     for name, _ in cmd_specs[1:]:
@@ -109,7 +121,7 @@ def main():
                 continue
             seen_variant_roots.add(root)
             for target in targets:
-                tag = "gpu" if target.startswith("amdgpu") else target.split(":")[-1]
+                tag = target.split(":")[-1]
                 jobs.append(("kernel", root, target, tag, f"{name}_{root}_{tag}", linked_cmds[name], None))
         for root in vc:
             jobs.append(("command", root, "link", "link", f"{name}_{root}", linked_cmds[name], None))
@@ -182,11 +194,14 @@ def main():
                    "--to=bc", f"--output={artifact}"]
         err_path = report.with_suffix(".err")
         res = run(cmd)
-        err_path.write_text(res.stdout + res.stderr)
+        log = res.stdout + res.stderr
         ok = (res.returncode == 0 and
-              not re.search(r"(?i)warning:|error:", res.stdout + res.stderr))
-        return (kind, root, target, ok, res.returncode,
-                res.stdout + res.stderr)
+              not re.search(r"(?i)warning:|error:", log))
+        if ok and target.startswith("amdgpu"):
+            spilled = spills(report)
+            ok, log = not spilled, log + spilled
+        err_path.write_text(log)
+        return kind, root, target, ok, res.returncode, log
 
     failures = []
     ok_count = 0
