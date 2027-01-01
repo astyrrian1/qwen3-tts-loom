@@ -313,9 +313,9 @@ Five changes led here. Each was timed against the version before it, and each le
 
 | Change | Measured | Before → after (ms) | Change (95 % interval) |
 | --- | --- | ---: | ---: |
-| One-token attention loads eight KV rows at once | Time per frame | 31.81 → 31.40 | -1.36 % (-1.93 to -0.79) |
-| Sampler finds the top 50 scores by counting | Time per frame | 30.91 → 30.50 | -1.34 % (-2.36 to -0.31) |
-| Four one-token projections read one weight row per wave (`849f876`) | Time per frame | 30.94 → 29.41 | -4.8 % (-7.0 to -2.5, a 99 % interval) |
+| One-token attention loads eight KV rows at once | Time per frame | 31.81 → 31.40 | -1.37 % (-1.73 to -1.01) |
+| Sampler finds the top 50 scores by counting | Time per frame | 30.91 → 30.50 | -1.34 % (-1.79 to -0.90) |
+| Four one-token projections read one weight row per wave (`849f876`) | Time per frame | 30.94 → 29.41 | -4.8 % (-5.8 to -3.8) |
 | Prefill products with more than 32 tokens read their weights through workgroup memory (`8024d1f`) | First audio of `long` | 180.5 → 138.0 | All three texts: -10.8 % (-12.5 to -9.1) |
 | The codec's late layers skip context rows whose output is thrown away (`969efbf`) | Time per frame | 28.99 → 28.38 | -2.15 % (-2.43 to -1.88) |
 

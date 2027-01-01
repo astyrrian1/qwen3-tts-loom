@@ -56,7 +56,8 @@ modeling_qwen3_tts.py` (`Qwen3TTSModel`), `qwen_tts/inference/
 qwen3_tts_model.py` and each checkpoint's `config.json`, then implemented and
 checked per stage. All weights and talker/code-predictor activations are native
 BF16; projections accumulate in F32 and round to BF16; layernorms and softmax
-statistics are F32; no quantization was introduced.
+statistics are F32. The BF16 presets use no quantization. The presets with
+8-bit, 4-bit and FP16 weights came later and are opt-in.
 
 ### Prompt templates and tokenizer
 
@@ -159,9 +160,9 @@ statistics are F32; no quantization was introduced.
   1024→512, pre-conv 512→1024 k3, ConvNeXt upsampling (two stages ×4 and ×2,
   depthwise k7 + pointwise 4096→1024/1024→4096), SnakeBeta residual decoder
   stack at channel widths 768/384/192/96, final 96→1 k7 conv readout.
-- Streaming decode block geometry: first decode emits 4 frames (0.32 s;
-  reduced from 8 frames / 0.64 s in Pass 4), each
-  later 16 native frames (1.28 s) with 72 frames of left context and maximum
+- Streaming decode block geometry: the first decode emits 2 frames (0.16 s;
+  8 until Pass 4, then 4, 2 since `ded6450`), the next 4, then 8, and each
+  later one 16 native frames (1.28 s) with 72 frames of left context and maximum
   window 88 frames; output block capacity 30,720 samples; feedback/output
   capacity 16 + 30,720×4 = 122,896 bytes. Output is clamped to `[-1, 1]`,
   converted to s16le PCM by the service with a -1 dBFS peak target; observed
@@ -173,7 +174,8 @@ statistics are F32; no quantization was introduced.
   (max `kDecodeCompactMax=26`) into a compact buffer; the entire upsampled
   decoder sub-stack (up0/up1 + ConvNeXt, dec0, four residual Snake blocks,
   readout) then runs only on that compact window, and readout skips the 10
-  context frames. Ten latent frames exactly covers the causal receptive field
+  context frames. Since `969efbf` the later layers also leave out the context
+  rows that no new sample reads. Ten latent frames exactly covers the causal receptive field
   from pre-transformer output to PCM: ConvNeXt depthwise k7 at 2x (3 frames)
   and 4x (1.5), dec0 k7 at 4x (1.5), block1 residual chain
   `6*(1+3+9)=78` tokens at 32x (2.4375), block2/3/4 chains/taps (~0.69), and
@@ -268,7 +270,8 @@ statistics are F32; no quantization was introduced.
   speaker-encoder tensors are queried in `qwen_tts_voice_upload_base` in the
   checkpoint's canonical order; `prepare.cxx` registers the Base upload root
   only when `tts.variant_type == 2`.
-- Stage kernels use fixed 1024-workgroup launch configurations and read
+- Most kernels use a fixed launch of 1024 workgroups (those for one token have
+  their own, smaller ones) and read
   runtime token/position/frame counts from the 16-word work header (Loom
   runtime-count dispatch lives inside kernels). Target-specific paths are
   isolated (wave32 BF16 WMMA linear + decode flash-attention paths with
