@@ -134,7 +134,7 @@ every checkpoint by its commit. If you have the checkpoint already, add
 `--origin=checkpoint_custom=/path/to/Qwen3-TTS-12Hz-1.7B-CustomVoice`. The
 folder holds a copy of `program/`, so fetch again after you change a kernel.
 
-Then start one server. `"event":"ready"` only says that it listens:
+Then start one server:
 
 ```sh
 # GPU: amdgpu://0 is the first one
@@ -145,6 +145,14 @@ Then start one server. `"event":"ready"` only says that it listens:
 # CPU: correct, but far slower than real time
 "$LOOM_BIN_DIR/loom-serve" --device=task --pool_backing=fixed --workers=8 \
   --model=installed/model.json --preset=custom --listen=127.0.0.1:18080
+```
+
+`"event":"ready"` only says that the server listens. The model is ready when
+this prints 200. Before that, a request gets an error 503, and
+`http://127.0.0.1:18080/v1/status` says how far it is or what went wrong:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18080/health
 ```
 
 For another preset, name it in both commands and give it its own folder, for

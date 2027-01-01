@@ -55,7 +55,8 @@
             "program/service/speech/service.h",
             "program/model/model.h",
             "program/model/weights.loom",
-            "program/model/weights_q4.loom"
+            "program/model/weights_q4.loom",
+            "program/model/weights_q8.loom"
           ]
         },
         {
@@ -84,6 +85,7 @@
             "program/model/prefill.cxx",
             "program/model/codec.cxx",
             "program/model/linear.cxx",
+            "program/model/q8.cxx",
             "program/model/model_math.h",
             "program/model/model.h",
             "program/model/base.cxx",
@@ -130,6 +132,7 @@
             "program/model/talker.cxx",
             "program/model/prefill.cxx",
             "program/model/linear.cxx",
+            "program/model/q8.cxx",
             "program/model/model_math.h",
             "program/model/model.h",
             "program/model/base.cxx",
@@ -178,6 +181,7 @@
             "program/model/talker.cxx",
             "program/model/prefill.cxx",
             "program/model/linear.cxx",
+            "program/model/q8.cxx",
             "program/model/model_math.h",
             "program/model/model.h",
             "program/model/base.cxx",
@@ -228,6 +232,7 @@
             "program/model/talker.cxx",
             "program/model/prefill.cxx",
             "program/model/linear.cxx",
+            "program/model/q8.cxx",
             "program/model/model_math.h",
             "program/model/model.h",
             "program/model/base.cxx",
