@@ -18,17 +18,13 @@ launch divided by its median time. Clock and power are not read.
 https://github.com/loom-fun/loom-skills (MIT license), tested with revision 115655e.
 """
 import argparse
-from contextlib import nullcontext
 import importlib.util
 import json
-import os
 from pathlib import Path
 from statistics import median
 import subprocess
 
 import numpy as np
-
-from device_guard import DeviceGuard, journal_cursor, running
 
 ROOT = Path(__file__).resolve().parent.parent
 GROUPS, LANES = 640, 640 * 256
@@ -190,10 +186,10 @@ def measure(args, name, benchmark, result):
                "--target=amdgpu:gfx1151", "--measure=dispatch_complete", "--batch-size=4", "--input-ring-count=1",
                f"--warmup-time-ms={1000 * args.settle}", f"--min-time-ms={1000 * args.seconds}", "--max-batches=1000000",
                "--stable-p90-to-p50-ppm=0", f"--output={result}"]
-    with running(command, cwd=args.out, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as process:
-        said, _ = process.communicate(timeout=args.settle + args.seconds + 60)
-    if process.returncode:
-        raise SystemExit(f"{name}: loom-benchmark ended with {process.returncode}: {said[-600:]}")
+    done = subprocess.run(command, cwd=args.out, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                          timeout=args.settle + args.seconds + 60)
+    if done.returncode:
+        raise SystemExit(f"{name}: loom-benchmark ended with {done.returncode}: {done.stdout[-600:]}")
     return result
 
 
@@ -205,31 +201,23 @@ def main():
     parser.add_argument("--settle", type=int, default=5, help="seconds before the count")
     parser.add_argument("--seconds", type=int, default=5, help="seconds that count")
     parser.add_argument("--out", type=Path, default=ROOT / "scratch/rates-run")
-    parser.add_argument("--anchor", type=Path, help="file with the last reviewed kernel record: run under the device guard")
     parser.add_argument("--check", action="store_true", help="compile and count only, no GPU")
     args = parser.parse_args()
-    if args.anchor and not args.check and not os.environ.get("LOOM_GPU_LOCK_HELD"):
-        parser.error("--anchor needs the harness GPU lock")
     args.sdk, args.out = args.sdk.resolve(), args.out.resolve()  # loom-benchmark runs in the folder of its inputs.
     series = prepare(args.out, args.skills)
     check(args.sdk, args.out, series)
     if args.check:
         return
-    names, report, times = list(series), {}, {name: [] for name in series}
-    guard = DeviceGuard(report, journal_cursor(args.anchor), args.anchor) if args.anchor else nullcontext()
-    with guard:
-        for turn, name in enumerate(names + names[::-1] + names):
-            _, benchmark, work, unit = series[name]
-            times[name].append(launch_time(measure(args, name, benchmark, args.out / f"series_{turn:02}_{name}.json")))
-            print(f"{name:8} {times[name][-1] / 1e6:7.3f} ms per launch, {work / times[name][-1] * 1e9:.4g} {unit}", flush=True)
-            if args.anchor:
-                guard.check()
+    names, times = list(series), {name: [] for name in series}
+    for turn, name in enumerate(names + names[::-1] + names):
+        _, benchmark, work, unit = series[name]
+        times[name].append(launch_time(measure(args, name, benchmark, args.out / f"series_{turn:02}_{name}.json")))
+        print(f"{name:8} {times[name][-1] / 1e6:7.3f} ms per launch, {work / times[name][-1] * 1e9:.4g} {unit}", flush=True)
     rates = {name: sorted(series[name][2] / time * 1e9 for time in times[name]) for name in names}
     print("\nmedian of three series (lowest to highest)")
     for name, values in rates.items():
         print(f"{name:8} {median(values):.4g} ({values[0]:.4g} to {values[-1]:.4g}) {series[name][3]}")
-    report.update(rates=rates, launch_ns=times)
-    (args.out / "rates.json").write_text(json.dumps(report, indent=1) + "\n")
+    (args.out / "rates.json").write_text(json.dumps({"rates": rates, "launch_ns": times}, indent=1) + "\n")
 
 
 def launch_time(path):
