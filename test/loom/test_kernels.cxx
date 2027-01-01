@@ -957,6 +957,16 @@ TEST_PREFILL_VAR_WRAP(
                                bias, aux, output, tokens);
     })
 
+TEST_PREFILL_VAR_WRAP(
+    test_prefill_r3_o,
+    if (tokens <= Index{64} || tokens > Index{96}) {
+      wmma_linear_wide_stream(rows, cols, has_bias, epilogue, input, weight,
+                              bias, aux, output, tokens);
+    } else {
+      wmma_linear_wide_m96(rows, cols, has_bias, epilogue, input, weight, bias,
+                           aux, output, tokens);
+    })
+
 [[loom::kernel(test_config_scalar_lin),
   loom::symbol("test_prefill_var_ref_o")]]
 void test_prefill_var_ref_o(loom::type::buffer<const BFloat> input,

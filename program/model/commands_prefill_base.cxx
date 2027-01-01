@@ -6,4 +6,5 @@
 // from 65 tokens on as the default in linear.cxx).
 
 #define QWEN_TTS_PREFILL_VARIANT 0
+#define QWEN_TTS_ATTN_VARIANT 0
 #include "commands.cxx"
