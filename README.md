@@ -356,6 +356,16 @@ Five changes led here. Each was timed against the version before it, and each le
 | Four one-token projections read one weight row per wave (`849f876`) | Time per frame | 30.94 → 29.41 | -4.8 % (-5.8 to -3.8) |
 | Prefill products with more than 32 tokens read their weights through workgroup memory (`8024d1f`) | First audio of `long` | 180.5 → 138.0 | All three texts: -10.8 % (-12.5 to -9.1) |
 | The codec's late layers skip context rows whose output is thrown away (`969efbf`) | Time per frame | 28.99 → 28.38 | -2.15 % (-2.43 to -1.88) |
+| Prefill products from 65 tokens on use L2/MALL weight-sharing wave order (`var_a`, default) | First audio of `long` (84 tok) | 133.9 → 122.0 | -7.53 % (-8.84 to -4.13), 3 pairs |
+
+**Prefill wave-order promotion (Strix Halo `gfx1151`, 3 interleaved `A-B-B-A` pairs, `pcm_bit_exact=true` across all 3 shapes and pairs, `42/42` GPU unit, `4/4` smoke):** `var_a` is promoted as default (`QWEN_TTS_PREFILL_VARIANT=1` in `program/model/linear.cxx`; prior traversal order remains selectable via `QWEN_TTS_PREFILL_VARIANT=0` / `program/model/commands_prefill_base.cxx`).
+
+| Variant | `long` (84 tok) TTFA Δ% (CI95) | `short` (34 tok) TTFA Δ% (CI95) | `medium` (48 tok) TTFA Δ% (CI95) | `long` `frame_ms` Δ% | Outcome |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `var_a` (L2 wave order, `>= 65` tok) | **-7.53 %** (-8.84 to -4.13) | +0.13 % (-1.31 to +2.62) | +2.88 % (+1.86 to +3.09) | -0.09 % | **Promoted default** |
+| `var_b` (single-pass low-VGPR `65..128` tok) | -4.85 % (-6.01 to -3.89) | +2.27 % (-1.59 to +2.83) | +0.73 % (+0.46 to +1.87) | +0.52 % | Dropped (beaten by `var_a`) |
+
+Although `medium` (48 tokens) never executes the `tokens >= 65` branch, duplicating `wmma_linear_wide` into `wmma_linear_wide_l2order` inside the same HSA kernel grew compiled code size by ~32–33 % (`gate` `7,472 → 9,912 B`, `down` `8,916 → 11,768 B`) and SGPRs (`58 → 64`, `60 → 68`), matching prior trial `t12`'s `medium +2.4 %` regression. A CPU compile-report probe of a unified single-body form (`n_tile`/`m_group` ternary on `tokens > 64`) drops standalone `gate` to `519` insts / `2,740 B` / `188` VGPR (`31 %` occ) vs baseline `525` insts / `2,760 B` / `200` VGPR (`25 %` occ); that refactor is recorded in [`bench/decisions.jsonl`](bench/decisions.jsonl) as a GPU follow-up rather than shipped unmeasured.
 
 **Where the time goes.** The limit is the time that the weights need to come from memory, or that the arithmetic needs if that is longer. Measured with the text `long`:
 

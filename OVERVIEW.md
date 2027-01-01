@@ -10,6 +10,7 @@ without a PyTorch/ROCm runtime stack.
 - **Architecture:** Talker transformer (`28` layers, BF16), 5-layer code predictor (BF16), 12 Hz speech-tokenizer codec decoder (F32, 16 codebooks, 1920 samples / 80 ms per frame), and optional ECAPA-TDNN speaker encoder (BF16) for Base x-vector voice cloning.
 - **SDK requirement:** `hrx-loom 0.3.1.dev0` built from [ROCm/hrx-system](https://github.com/ROCm/hrx-system) commit `ca2bea57` (CI artifact `17401667310`; PyPI 0.3.0 is too old for this package). See [`README.md`](README.md) for installation details.
 - **Lock status:** Pinned in [`model.json.lock`](model.json.lock) (schema version 2, scope `assets`, 6 Hugging Face origins, 25 files across all 13 presets). `loom-fetch` verifies digests automatically without `--no-lock`.
+- **Prefill default (`var_a`):** BF16 prefill projections use N-outer, M-inner L2/MALL weight-sharing wave order strictly from `65` tokens on (`QWEN_TTS_PREFILL_VARIANT=1` default in `program/model/linear.cxx`; prior traversal order remains selectable via `QWEN_TTS_PREFILL_VARIANT=0` / `program/model/commands_prefill_base.cxx`). On Strix Halo (`gfx1151`, 3 interleaved `A-B-B-A` pairs, `pcm_bit_exact=true`, `42/42` GPU unit, `4/4` smoke), `long` (84 tok) TTFA improved `-7.53 %` median (`[-8.84 %, -4.13 %]`), `short` (34 tok) tied at `+0.13 %`, and `medium` (48 tok) moved `+2.88 %` (`114.5 → 118.0 ms`) due to duplicated kernel-body code-size/SGPR bloat. See [`bench/decisions.jsonl`](bench/decisions.jsonl) and [`README.md`](README.md).
 
 ## Upstream Checkpoints
 

@@ -6,6 +6,7 @@
 // The production files are included directly so the checks exercise the exact
 // kernels used by Qwen3-TTS.
 
+#define QWEN_TTS_EXPORT_PREFILL_VARIANTS 1
 #include "../../program/model/talker.cxx"
 #include "../../program/model/prefill.cxx"
 #include "../../program/model/codec.cxx"
@@ -902,4 +903,70 @@ void test_base_fc_06b_ref(loom::type::buffer<const BFloat> pooled,
     }
   }
 }
+
+// --- Prefill L2 wave-order (tokens >= 65) vs baseline & scalar ref ---
+
+#define TEST_PREFILL_VAR_WRAP(SYM, BODY)                                      \
+  LOOM_DEVICE LOOM_TEMPLATE_DECL("tts." #SYM)                                 \
+  void SYM##_impl(Index rows, Index cols, Index has_bias, Index epilogue,     \
+                  loom::type::buffer<const BFloat> input,                     \
+                  loom::type::buffer<const BFloat> weight,                    \
+                  loom::type::buffer<const BFloat> bias,                      \
+                  loom::type::buffer<const BFloat> aux,                       \
+                  loom::type::buffer<BFloat> output, Index tokens);           \
+  LOOM_DEVICE LOOM_TEMPLATE_DEF(SYM##_impl)                                   \
+  [[loom::priority(1)]]                                                       \
+  void SYM##_fb(Index rows, Index cols, Index has_bias, Index epilogue,       \
+                loom::type::buffer<const BFloat> input,                       \
+                loom::type::buffer<const BFloat> weight,                      \
+                loom::type::buffer<const BFloat> bias,                        \
+                loom::type::buffer<const BFloat> aux,                         \
+                loom::type::buffer<BFloat> output, Index tokens) {            \
+    linear_scalar_dynamic(rows, cols, has_bias, epilogue, input, weight,      \
+                          bias, aux, output, tokens);                         \
+  }                                                                           \
+  LOOM_DEVICE LOOM_TEMPLATE_DEF(SYM##_impl)                                   \
+  [[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]                 \
+  void SYM##_w32(Index rows, Index cols, Index has_bias, Index epilogue,      \
+                 loom::type::buffer<const BFloat> input,                      \
+                 loom::type::buffer<const BFloat> weight,                     \
+                 loom::type::buffer<const BFloat> bias,                       \
+                 loom::type::buffer<const BFloat> aux,                        \
+                 loom::type::buffer<BFloat> output, Index tokens)             \
+      [[loom::where(loom::target::subgroup::size() == 32u)]] {                \
+    BODY;                                                                     \
+  }                                                                           \
+  [[loom::kernel(test_config_scalar_lin), loom::symbol(#SYM)]]                \
+  void SYM(loom::type::buffer<const BFloat> input,                            \
+           loom::type::buffer<const BFloat> weight,                           \
+           loom::type::buffer<const BFloat> aux,                              \
+           loom::type::buffer<BFloat> output, Index tokens) {                 \
+    loom::assume(loom::predicate::range(tokens, 64, 128));                    \
+    loom::template_apply<SYM##_impl>(Index{128}, Index{256}, Index{0},        \
+                                     Index{2}, input, weight, weight, aux,    \
+                                     output, tokens);                         \
+  }
+
+TEST_PREFILL_VAR_WRAP(
+    test_prefill_l2order_o,
+    if (tokens <= Index{64}) {
+      wmma_linear_wide(rows, cols, has_bias, epilogue, input, weight, bias,
+                       aux, output, tokens);
+    } else {
+      wmma_linear_wide_l2order(rows, cols, has_bias, epilogue, input, weight,
+                               bias, aux, output, tokens);
+    })
+
+[[loom::kernel(test_config_scalar_lin),
+  loom::symbol("test_prefill_var_ref_o")]]
+void test_prefill_var_ref_o(loom::type::buffer<const BFloat> input,
+                            loom::type::buffer<const BFloat> weight,
+                            loom::type::buffer<const BFloat> aux,
+                            loom::type::buffer<BFloat> output, Index tokens) {
+  loom::assume(loom::predicate::range(tokens, 64, 128));
+  linear_scalar_dynamic(Index{128}, Index{256}, Index{0}, Index{2}, input,
+                        weight, weight, aux, output, tokens);
+}
+
+#undef TEST_PREFILL_VAR_WRAP
 
