@@ -43,6 +43,33 @@ template <typename WeightT, typename ViewT>
   return loom::index::cast(reduced);
 }
 
+// First token of a layer that has to be computed. The PCM of the context frames
+// is thrown away, so a layer only needs what later layers look back to: Reach
+// tokens before the first new sample. The tiled bodies start at the tile that
+// holds this token. What lies before it is left as it was and is never used.
+//
+// The distances, from the PCM back: seven taps with dilation d look back 6 * d
+// tokens, a transposed convolution one input token. kB1Reach to kB4Reach are
+// those of the outputs of the four blocks. Within a block, the units with
+// dilation 9, 3 and 1 and the upsampling need 0, 54, 72 and 78 tokens more.
+inline constexpr int kB4Reach = 6;
+inline constexpr int kB3Reach = (kB4Reach + 78 + 2) / 3 + 1;
+inline constexpr int kB2Reach = (kB3Reach + 78 + 3) / 4 + 1;
+inline constexpr int kB1Reach = (kB2Reach + 78 + 4) / 5 + 1;
+inline constexpr int kDec0Reach = (kB1Reach + 78 + 7) / 8 + 1;
+inline constexpr int kUp1Reach = kDec0Reach + 6 + 6;
+inline constexpr int kUp0Reach = (kUp1Reach + 1) / 2 + 6;
+
+template <int Scale, int Reach>
+[[loom::inline]] Index codec_first_token(
+    loom::type::buffer<unsigned char> work) {
+  int context = work_word(work, kWorkDecodeStart) -
+                work_word(work, kWorkDecodeCtxStart) -
+                work_word(work, kWorkDecodeSlice);
+  int first = context * Scale - Reach;
+  return loom::index::cast(first > 0 ? first : 0);
+}
+
 [[loom::inline]] float codec_snake_value(float x, float alpha_raw,
                                          float beta_raw) {
   float a = loom::scalar::approximate::expf(alpha_raw);
@@ -1096,6 +1123,7 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
           typename WeightT = float>
 [[loom::inline]] void f32_conv7_snake_tiled_body(
     Index tokens,
+    Index first,
     loom::type::buffer<const float> input,
     loom::type::buffer<const WeightT> weight,
     loom::type::buffer<const float> bias,
@@ -1157,8 +1185,10 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
   Index m_tiles = (tokens + Index{kTM - 1}) / Index{kTM};
   Index total_tiles = m_tiles * Index{kNTiles};
   Index wg_stride = static_cast<Index>(loom::kernel::workgroup::count.x);
+  Index first_tile = first / Index{kTM} * Index{kNTiles};
 
-  for (Index tile = static_cast<Index>(loom::kernel::workgroup::id.x);
+  for (Index tile =
+           first_tile + static_cast<Index>(loom::kernel::workgroup::id.x);
        tile < total_tiles; tile = tile + wg_stride) {
     loom::assume(loom::predicate::lt(tile, total_tiles));
     Index n_tile = tile % Index{kNTiles};
@@ -1373,6 +1403,7 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
           bool PostSnake>
 [[loom::inline]] void f32_conv1_resadd_tiled_body(
     Index tokens,
+    Index first,
     loom::type::buffer<const float> input,
     loom::type::buffer<const float> weight,
     loom::type::buffer<const float> bias,
@@ -1435,8 +1466,10 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
   Index m_tiles = (tokens + Index{kTM - 1}) / Index{kTM};
   Index total_tiles = m_tiles * Index{kNTiles};
   Index wg_stride = static_cast<Index>(loom::kernel::workgroup::count.x);
+  Index first_tile = first / Index{kTM} * Index{kNTiles};
 
-  for (Index tile = static_cast<Index>(loom::kernel::workgroup::id.x);
+  for (Index tile =
+           first_tile + static_cast<Index>(loom::kernel::workgroup::id.x);
        tile < total_tiles; tile = tile + wg_stride) {
     loom::assume(loom::predicate::lt(tile, total_tiles));
     Index n_tile = tile % Index{kNTiles};
@@ -1632,9 +1665,9 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
   }
 }
 
-#define TTS_CONV_SNAKE_KERNEL(sym, Cin, Cout, K, Dil, Scale)          \
+#define TTS_CONV_SNAKE_KERNEL(sym, Cin, Cout, K, Dil, Scale, Reach)           \
   LOOM_DEVICE LOOM_TEMPLATE_DECL("tts." #sym)                                 \
-  void sym##_impl(Index tokens,                                               \
+  void sym##_impl(Index tokens, Index first,                                  \
                   loom::type::buffer<const float> input,                      \
                   loom::type::buffer<const float> weight,                     \
                   loom::type::buffer<const float> bias,                       \
@@ -1643,19 +1676,20 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
                   loom::type::buffer<float> output);                          \
   LOOM_DEVICE LOOM_TEMPLATE_DEF(sym##_impl)                                   \
   [[loom::priority(1)]]                                                       \
-  void sym##_fallback(Index tokens,                                           \
+  void sym##_fallback(Index tokens, Index first,                              \
                       loom::type::buffer<const float> input,                  \
                       loom::type::buffer<const float> weight,                 \
                       loom::type::buffer<const float> bias,                   \
                       loom::type::buffer<const float> alpha,                  \
                       loom::type::buffer<const float> beta,                   \
                       loom::type::buffer<float> output) {                     \
+    (void)first;                                                              \
     f32_conv7_snake_fallback_body<Cin, Cout, K, Dil>(                         \
         tokens, input, weight, bias, alpha, beta, output);                    \
   }                                                                           \
   LOOM_DEVICE LOOM_TEMPLATE_DEF(sym##_impl)                                   \
   [[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]                 \
-  void sym##_tiled(Index tokens,                                              \
+  void sym##_tiled(Index tokens, Index first,                                 \
                    loom::type::buffer<const float> input,                     \
                    loom::type::buffer<const float> weight,                    \
                    loom::type::buffer<const float> bias,                      \
@@ -1664,7 +1698,7 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
                    loom::type::buffer<float> output)                          \
       [[loom::where(loom::target::subgroup::size() == 32u)]] {                \
     f32_conv7_snake_tiled_body<Cin, Cout, K, Dil>(                            \
-        tokens, input, weight, bias, alpha, beta, output);                    \
+        tokens, first, input, weight, bias, alpha, beta, output);             \
   }                                                                           \
   [[loom::kernel(config_tts_codec_wg128), loom::symbol(#sym)]]                \
   void sym(loom::type::buffer<unsigned char> work,                            \
@@ -1676,13 +1710,14 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
            loom::type::buffer<float> output) {                                \
     Index tokens = (Scale == 1 ? codec_window(work)                           \
                                : codec_decode_window(work)) * Index{Scale};   \
-    loom::template_apply<sym##_impl>(tokens, input, weight, bias, alpha,      \
-                                     beta, output);                           \
+    Index first = codec_first_token<Scale, Reach>(work);                      \
+    loom::template_apply<sym##_impl>(tokens, first, input, weight, bias,      \
+                                     alpha, beta, output);                    \
   }
 
-#define TTS_CONV1_RESADD_KERNEL(sym, C, Scale)                                \
+#define TTS_CONV1_RESADD_KERNEL(sym, C, Scale, Reach)                         \
   LOOM_DEVICE LOOM_TEMPLATE_DECL("tts." #sym)                                 \
-  void sym##_impl(Index tokens,                                               \
+  void sym##_impl(Index tokens, Index first,                                  \
                   loom::type::buffer<const float> input,                      \
                   loom::type::buffer<const float> weight,                     \
                   loom::type::buffer<const float> bias,                       \
@@ -1690,18 +1725,19 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
                   loom::type::buffer<float> output);                          \
   LOOM_DEVICE LOOM_TEMPLATE_DEF(sym##_impl)                                   \
   [[loom::priority(1)]]                                                       \
-  void sym##_fallback(Index tokens,                                           \
+  void sym##_fallback(Index tokens, Index first,                              \
                       loom::type::buffer<const float> input,                  \
                       loom::type::buffer<const float> weight,                 \
                       loom::type::buffer<const float> bias,                   \
                       loom::type::buffer<const float> residual,               \
                       loom::type::buffer<float> output) {                     \
+    (void)first;                                                              \
     f32_conv1_resadd_fallback_body<C, C, false>(                              \
         tokens, input, weight, bias, residual, bias, bias, output);           \
   }                                                                           \
   LOOM_DEVICE LOOM_TEMPLATE_DEF(sym##_impl)                                   \
   [[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]                 \
-  void sym##_tiled(Index tokens,                                              \
+  void sym##_tiled(Index tokens, Index first,                                 \
                    loom::type::buffer<const float> input,                     \
                    loom::type::buffer<const float> weight,                    \
                    loom::type::buffer<const float> bias,                      \
@@ -1709,7 +1745,7 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
                    loom::type::buffer<float> output)                          \
       [[loom::where(loom::target::subgroup::size() == 32u)]] {                \
     f32_conv1_resadd_tiled_body<C, C, false>(                                 \
-        tokens, input, weight, bias, residual, bias, bias, output);           \
+        tokens, first, input, weight, bias, residual, bias, bias, output);    \
   }                                                                           \
   [[loom::kernel(config_tts_codec_wg128), loom::symbol(#sym)]]                \
   void sym(loom::type::buffer<unsigned char> work,                            \
@@ -1719,13 +1755,14 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
            loom::type::buffer<const float> residual,                          \
            loom::type::buffer<float> output) {                                \
     Index tokens = codec_decode_window(work) * Index{Scale};                  \
-    loom::template_apply<sym##_impl>(tokens, input, weight, bias, residual,   \
-                                     output);                                 \
+    Index first = codec_first_token<Scale, Reach>(work);                      \
+    loom::template_apply<sym##_impl>(tokens, first, input, weight, bias,      \
+                                     residual, output);                       \
   }
 
-#define TTS_CONV1_RESADD_SNAKE_KERNEL(sym, C, Scale)                          \
+#define TTS_CONV1_RESADD_SNAKE_KERNEL(sym, C, Scale, Reach)                   \
   LOOM_DEVICE LOOM_TEMPLATE_DECL("tts." #sym)                                 \
-  void sym##_impl(Index tokens,                                               \
+  void sym##_impl(Index tokens, Index first,                                  \
                   loom::type::buffer<const float> input,                      \
                   loom::type::buffer<const float> weight,                     \
                   loom::type::buffer<const float> bias,                       \
@@ -1735,7 +1772,7 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
                   loom::type::buffer<float> output);                          \
   LOOM_DEVICE LOOM_TEMPLATE_DEF(sym##_impl)                                   \
   [[loom::priority(1)]]                                                       \
-  void sym##_fallback(Index tokens,                                           \
+  void sym##_fallback(Index tokens, Index first,                              \
                       loom::type::buffer<const float> input,                  \
                       loom::type::buffer<const float> weight,                 \
                       loom::type::buffer<const float> bias,                   \
@@ -1743,12 +1780,13 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
                       loom::type::buffer<const float> alpha,                  \
                       loom::type::buffer<const float> beta,                   \
                       loom::type::buffer<float> output) {                     \
+    (void)first;                                                              \
     f32_conv1_resadd_fallback_body<C, C, true>(                               \
         tokens, input, weight, bias, residual, alpha, beta, output);          \
   }                                                                           \
   LOOM_DEVICE LOOM_TEMPLATE_DEF(sym##_impl)                                   \
   [[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]                 \
-  void sym##_tiled(Index tokens,                                              \
+  void sym##_tiled(Index tokens, Index first,                                 \
                    loom::type::buffer<const float> input,                     \
                    loom::type::buffer<const float> weight,                    \
                    loom::type::buffer<const float> bias,                      \
@@ -1758,7 +1796,7 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
                    loom::type::buffer<float> output)                          \
       [[loom::where(loom::target::subgroup::size() == 32u)]] {                \
     f32_conv1_resadd_tiled_body<C, C, true>(                                  \
-        tokens, input, weight, bias, residual, alpha, beta, output);          \
+        tokens, first, input, weight, bias, residual, alpha, beta, output);   \
   }                                                                           \
   [[loom::kernel(config_tts_codec_wg128), loom::symbol(#sym)]]                \
   void sym(loom::type::buffer<unsigned char> work,                            \
@@ -1770,26 +1808,27 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
            loom::type::buffer<const float> beta,                              \
            loom::type::buffer<float> output) {                                \
     Index tokens = codec_decode_window(work) * Index{Scale};                  \
-    loom::template_apply<sym##_impl>(tokens, input, weight, bias, residual,   \
-                                     alpha, beta, output);                    \
+    Index first = codec_first_token<Scale, Reach>(work);                      \
+    loom::template_apply<sym##_impl>(tokens, first, input, weight, bias,      \
+                                     residual, alpha, beta, output);          \
   }
 
 // Fused dec0 + SnakeBeta(1536), conv7 + SnakeBeta(d1/d3/d9), and conv1 +
 // residual add (+ optional next-block SnakeBeta for the final unit).
 #ifndef TTS_CODEC_F16
-TTS_CONV_SNAKE_KERNEL(tts_codec_dec0_snake, 1024, 1536, 7, 1, 4)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b1_r_d1_c1_snake, 768, 768, 7, 1, 32)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b1_r_d3_c1_snake, 768, 768, 7, 3, 32)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b1_r_d9_c1_snake, 768, 768, 7, 9, 32)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b2_r_d1_c1_snake, 384, 384, 7, 1, 160)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b2_r_d3_c1_snake, 384, 384, 7, 3, 160)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b2_r_d9_c1_snake, 384, 384, 7, 9, 160)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b3_r_d1_c1_snake, 192, 192, 7, 1, 640)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b3_r_d3_c1_snake, 192, 192, 7, 3, 640)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b3_r_d9_c1_snake, 192, 192, 7, 9, 640)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d1_c1_snake, 96, 96, 7, 1, 1920)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d3_c1_snake, 96, 96, 7, 3, 1920)
-TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d9_c1_snake, 96, 96, 7, 9, 1920)
+TTS_CONV_SNAKE_KERNEL(tts_codec_dec0_snake, 1024, 1536, 7, 1, 4, kDec0Reach)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b1_r_d1_c1_snake, 768, 768, 7, 1, 32, kB1Reach + 72)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b1_r_d3_c1_snake, 768, 768, 7, 3, 32, kB1Reach + 54)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b1_r_d9_c1_snake, 768, 768, 7, 9, 32, kB1Reach)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b2_r_d1_c1_snake, 384, 384, 7, 1, 160, kB2Reach + 72)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b2_r_d3_c1_snake, 384, 384, 7, 3, 160, kB2Reach + 54)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b2_r_d9_c1_snake, 384, 384, 7, 9, 160, kB2Reach)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b3_r_d1_c1_snake, 192, 192, 7, 1, 640, kB3Reach + 72)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b3_r_d3_c1_snake, 192, 192, 7, 3, 640, kB3Reach + 54)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b3_r_d9_c1_snake, 192, 192, 7, 9, 640, kB3Reach)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d1_c1_snake, 96, 96, 7, 1, 1920, kB4Reach + 72)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d3_c1_snake, 96, 96, 7, 3, 1920, kB4Reach + 54)
+TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d9_c1_snake, 96, 96, 7, 9, 1920, kB4Reach)
 #endif
 
 #ifdef TTS_CODEC_F16
@@ -1825,7 +1864,7 @@ TTS_CONV_SNAKE_KERNEL(tts_codec_b4_r_d9_c1_snake, 96, 96, 7, 9, 1920)
                    loom::type::buffer<float> output)                          \
       [[loom::where(loom::target::subgroup::size() == 32u)]] {                \
     f32_conv7_snake_tiled_body<Cin, Cout, K, Dil, Half>(                      \
-        tokens, input, weight, bias, alpha, beta, output);                    \
+        tokens, Index{0}, input, weight, bias, alpha, beta, output);          \
   }                                                                           \
   [[loom::kernel(config_tts_codec_wg128), loom::symbol(#sym)]]                \
   void sym(loom::type::buffer<unsigned char> work,                            \
@@ -1855,14 +1894,14 @@ TTS_CONV_SNAKE_F16W_KERNEL(tts_codec_b4_r_d1_c1_snake_f16w, 96, 96, 7, 1, 1920)
 TTS_CONV_SNAKE_F16W_KERNEL(tts_codec_b4_r_d3_c1_snake_f16w, 96, 96, 7, 3, 1920)
 TTS_CONV_SNAKE_F16W_KERNEL(tts_codec_b4_r_d9_c1_snake_f16w, 96, 96, 7, 9, 1920)
 #endif
-TTS_CONV1_RESADD_KERNEL(tts_codec_b1_r_c2_add, 768, 32)
-TTS_CONV1_RESADD_KERNEL(tts_codec_b2_r_c2_add, 384, 160)
-TTS_CONV1_RESADD_KERNEL(tts_codec_b3_r_c2_add, 192, 640)
-TTS_CONV1_RESADD_KERNEL(tts_codec_b4_r_c2_add, 96, 1920)
-TTS_CONV1_RESADD_SNAKE_KERNEL(tts_codec_b1_r_c2_add_snake, 768, 32)
-TTS_CONV1_RESADD_SNAKE_KERNEL(tts_codec_b2_r_c2_add_snake, 384, 160)
-TTS_CONV1_RESADD_SNAKE_KERNEL(tts_codec_b3_r_c2_add_snake, 192, 640)
-TTS_CONV1_RESADD_SNAKE_KERNEL(tts_codec_b4_r_c2_add_snake, 96, 1920)
+TTS_CONV1_RESADD_KERNEL(tts_codec_b1_r_c2_add, 768, 32, kB1Reach + 72)
+TTS_CONV1_RESADD_KERNEL(tts_codec_b2_r_c2_add, 384, 160, kB2Reach + 72)
+TTS_CONV1_RESADD_KERNEL(tts_codec_b3_r_c2_add, 192, 640, kB3Reach + 72)
+TTS_CONV1_RESADD_KERNEL(tts_codec_b4_r_c2_add, 96, 1920, kB4Reach + 72)
+TTS_CONV1_RESADD_SNAKE_KERNEL(tts_codec_b1_r_c2_add_snake, 768, 32, kB1Reach)
+TTS_CONV1_RESADD_SNAKE_KERNEL(tts_codec_b2_r_c2_add_snake, 384, 160, kB2Reach)
+TTS_CONV1_RESADD_SNAKE_KERNEL(tts_codec_b3_r_c2_add_snake, 192, 640, kB3Reach)
+TTS_CONV1_RESADD_SNAKE_KERNEL(tts_codec_b4_r_c2_add_snake, 96, 1920, kB4Reach)
 
 // --- F32 causal transposed convolutions --------------------------------
 
@@ -2043,6 +2082,7 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
           typename WeightT = float>
 [[loom::inline]] void f32_transconv_tiled_body(
     Index in_tokens,
+    Index first,
     loom::type::buffer<const float> input,
     loom::type::buffer<const WeightT> weight,
     loom::type::buffer<const float> bias,
@@ -2091,8 +2131,11 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
   Index m_tiles = (in_tokens + Index{kTM - 1}) / Index{kTM};
   Index total_tiles = m_tiles * Index{kNTiles * kSV};
   Index wg_stride = static_cast<Index>(loom::kernel::workgroup::count.x);
+  // first counts output tokens, the tiles count input tokens.
+  Index first_tile = first / Index{kSV * kTM} * Index{kNTiles * kSV};
 
-  for (Index tile = static_cast<Index>(loom::kernel::workgroup::id.x);
+  for (Index tile =
+           first_tile + static_cast<Index>(loom::kernel::workgroup::id.x);
        tile < total_tiles; tile = tile + wg_stride) {
     loom::assume(loom::predicate::lt(tile, total_tiles));
     Index phase = tile % Index{kSV};
@@ -2256,32 +2299,33 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
   }
 }
 
-#define TTS_TRANSCONV_KERNEL(sym, Cin, Cout, K, Stride, Scale)                \
+#define TTS_TRANSCONV_KERNEL(sym, Cin, Cout, K, Stride, Scale, Reach)         \
   LOOM_DEVICE LOOM_TEMPLATE_DECL("tts." #sym)                                 \
-  void sym##_impl(Index in_tokens,                                            \
+  void sym##_impl(Index in_tokens, Index first,                               \
                   loom::type::buffer<const float> input,                      \
                   loom::type::buffer<const float> weight,                     \
                   loom::type::buffer<const float> bias,                       \
                   loom::type::buffer<float> output);                          \
   LOOM_DEVICE LOOM_TEMPLATE_DEF(sym##_impl)                                   \
   [[loom::priority(1)]]                                                       \
-  void sym##_fallback(Index in_tokens,                                        \
+  void sym##_fallback(Index in_tokens, Index first,                           \
                       loom::type::buffer<const float> input,                  \
                       loom::type::buffer<const float> weight,                 \
                       loom::type::buffer<const float> bias,                   \
                       loom::type::buffer<float> output) {                     \
+    (void)first;                                                              \
     f32_transconv_fallback_body<Cin, Cout, K, Stride>(in_tokens, input,       \
                                                       weight, bias, output);  \
   }                                                                           \
   LOOM_DEVICE LOOM_TEMPLATE_DEF(sym##_impl)                                   \
   [[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]                 \
-  void sym##_tiled(Index in_tokens,                                           \
+  void sym##_tiled(Index in_tokens, Index first,                              \
                    loom::type::buffer<const float> input,                     \
                    loom::type::buffer<const float> weight,                    \
                    loom::type::buffer<const float> bias,                      \
                    loom::type::buffer<float> output)                          \
       [[loom::where(loom::target::subgroup::size() == 32u)]] {                \
-    f32_transconv_tiled_body<Cin, Cout, K, Stride>(in_tokens, input,          \
+    f32_transconv_tiled_body<Cin, Cout, K, Stride>(in_tokens, first, input,   \
                                                    weight, bias, output);     \
   }                                                                           \
   [[loom::kernel(config_tts_transconv), loom::symbol(#sym)]]                  \
@@ -2291,18 +2335,20 @@ template <loom::type::size_type CinN, loom::type::size_type CoutN,
            loom::type::buffer<const float> bias,                              \
            loom::type::buffer<float> output) {                                \
     Index in_tokens = codec_decode_window(work) * Index{Scale};               \
-    loom::template_apply<sym##_impl>(in_tokens, input, weight, bias, output); \
+    Index first = codec_first_token<Scale * Stride, Reach>(work);             \
+    loom::template_apply<sym##_impl>(in_tokens, first, input, weight, bias,   \
+                                     output);                                 \
   }
 
 // Latent upsampling ratio 2 (split into two ratio-2 stages at scale 1/2).
 #ifndef TTS_CODEC_F16
-TTS_TRANSCONV_KERNEL(tts_codec_up0, 1024, 1024, 2, 2, 1)
-TTS_TRANSCONV_KERNEL(tts_codec_up1, 1024, 1024, 2, 2, 2)
+TTS_TRANSCONV_KERNEL(tts_codec_up0, 1024, 1024, 2, 2, 1, kUp0Reach)
+TTS_TRANSCONV_KERNEL(tts_codec_up1, 1024, 1024, 2, 2, 2, kUp1Reach)
 // Decoder blocks.
-TTS_TRANSCONV_KERNEL(tts_codec_b1_tc, 1536, 768, 16, 8, 4)
-TTS_TRANSCONV_KERNEL(tts_codec_b2_tc, 768, 384, 10, 5, 32)
-TTS_TRANSCONV_KERNEL(tts_codec_b3_tc, 384, 192, 8, 4, 160)
-TTS_TRANSCONV_KERNEL(tts_codec_b4_tc, 192, 96, 6, 3, 640)
+TTS_TRANSCONV_KERNEL(tts_codec_b1_tc, 1536, 768, 16, 8, 4, kB1Reach + 78)
+TTS_TRANSCONV_KERNEL(tts_codec_b2_tc, 768, 384, 10, 5, 32, kB2Reach + 78)
+TTS_TRANSCONV_KERNEL(tts_codec_b3_tc, 384, 192, 8, 4, 160, kB3Reach + 78)
+TTS_TRANSCONV_KERNEL(tts_codec_b4_tc, 192, 96, 6, 3, 640, kB4Reach + 78)
 #endif
 
 #ifdef TTS_CODEC_F16
@@ -2332,7 +2378,7 @@ TTS_TRANSCONV_KERNEL(tts_codec_b4_tc, 192, 96, 6, 3, 640)
                    loom::type::buffer<float> output)                          \
       [[loom::where(loom::target::subgroup::size() == 32u)]] {                \
     f32_transconv_tiled_body<Cin, Cout, K, Stride, Half>(                     \
-        in_tokens, input, weight, bias, output);                              \
+        in_tokens, Index{0}, input, weight, bias, output);                    \
   }                                                                           \
   [[loom::kernel(config_tts_transconv), loom::symbol(#sym)]]                  \
   void sym(loom::type::buffer<unsigned char> work,                            \
@@ -2354,7 +2400,7 @@ TTS_TRANSCONV_F16W_KERNEL(tts_codec_b4_tc_f16w, 192, 96, 6, 3, 640)
 
 // --- SnakeBeta activation ------------------------------------------------
 
-template <loom::type::size_type ChannelN, int Scale>
+template <loom::type::size_type ChannelN, int Scale, int Reach>
 [[loom::inline]] void snake_body(loom::type::buffer<unsigned char> work,
                                  loom::type::buffer<const float> input,
                                  loom::type::buffer<const float> alpha,
@@ -2370,7 +2416,7 @@ template <loom::type::size_type ChannelN, int Scale>
   auto av = loom::buffer::view<ChannelN>(alpha, {});
   auto bv = loom::buffer::view<ChannelN>(beta, {});
   Index total = tokens * Index{kC};
-  Index i = grid_index();
+  Index i = codec_first_token<Scale, Reach>(work) * Index{kC} + grid_index();
   Index stride = grid_stride();
   for (; i < total; i = i + stride) {
     loom::assume(loom::predicate::lt(i, total));
@@ -2387,21 +2433,21 @@ template <loom::type::size_type ChannelN, int Scale>
   }
 }
 
-#define TTS_SNAKE_KERNEL(sym, C, Scale)                                    \
+#define TTS_SNAKE_KERNEL(sym, C, Scale, Reach)                             \
   [[loom::kernel(config_tts_codec), loom::symbol(#sym)]]                   \
   void sym(loom::type::buffer<unsigned char> work,                         \
            loom::type::buffer<const float> input,                          \
            loom::type::buffer<const float> alpha,                          \
            loom::type::buffer<const float> beta,                           \
            loom::type::buffer<float> output) {                             \
-    snake_body<C, Scale>(work, input, alpha, beta, output);                \
+    snake_body<C, Scale, Reach>(work, input, alpha, beta, output);         \
   }
 
-TTS_SNAKE_KERNEL(tts_codec_snake_1536, 1536, 4)
-TTS_SNAKE_KERNEL(tts_codec_snake_768, 768, 32)
-TTS_SNAKE_KERNEL(tts_codec_snake_384, 384, 160)
-TTS_SNAKE_KERNEL(tts_codec_snake_192, 192, 640)
-TTS_SNAKE_KERNEL(tts_codec_snake_96, 96, 1920)
+TTS_SNAKE_KERNEL(tts_codec_snake_1536, 1536, 4, kDec0Reach)
+TTS_SNAKE_KERNEL(tts_codec_snake_768, 768, 32, kB1Reach + 78)
+TTS_SNAKE_KERNEL(tts_codec_snake_384, 384, 160, kB2Reach + 78)
+TTS_SNAKE_KERNEL(tts_codec_snake_192, 192, 640, kB3Reach + 78)
+TTS_SNAKE_KERNEL(tts_codec_snake_96, 96, 1920, kB4Reach + 78)
 
 // Residual unit add: output = residual + conv2_out.
 template <loom::type::size_type ChannelN, int Scale>
