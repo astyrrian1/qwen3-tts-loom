@@ -8,10 +8,10 @@
            reads its four registers from four different banks
   banks    the same work in the order of an earlier loop: half of the dual instructions read a bank twice
   packed   F16 fused multiply-add, two per lane
-  read     512 MiB from memory, bw_read.loom of the Loom skills at half its size
+  read     bw_read.loom of the Loom skills at half its size: 512 MiB read in order and 32 MiB written, both counted
 
-No launch takes more than 5 ms, because a desktop may run on the same GPU. Each series warms up for 5 s, until the
-power has settled, and then counts 5 s. The series run forwards, backwards and forwards again. A rate is the work of a
+Four launches in a row take less than 20 ms, because a desktop may run on the same GPU. They are timed together, so a
+time per launch is a mean of four. Each series warms up for 5 s, until the power has settled, and then counts 5 s. The series run forwards, backwards and forwards again. A rate is the work of a
 launch divided by its median time. Clock and power are not read.
 
 --check compiles the loops and counts their instructions without a GPU. The Loom skills are
@@ -162,6 +162,8 @@ def prepare(out, skills, steps=STEPS):
     (out / "wmma.loom").write_text(text)
     series["wmma"] = ("k_peak", "peak_bm", GROUPS * peak.NW * peak.ITER * 16 * 2 * 16**3, "FLOP/s")
     text = (kbench / "bw/bw_read.loom").read_text()
+    assert "1024 MiB" in text  # In its first comment.
+    text = text.replace("1024 MiB", "512 MiB")
     for size in (65536, 67108864, 16777216, 16777215, 268435456):  # Half of the groups, and of every view and tensor.
         assert str(size) in text
         text = text.replace(str(size), str((size + size % 2) // 2 - size % 2))
