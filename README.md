@@ -92,14 +92,25 @@ tools/                           checkpoint checks and the count behind bench/ro
 
 - **Loom tools:** `hrx-loom 0.3.1.dev0`, the wheel that the CI of
   [ROCm/hrx-system](https://github.com/ROCm/hrx-system) built from commit
-  `ca2bea57`. Release 0.3.0 on PyPI is too old for this package. Install the
-  wheel into a Python environment and point `LOOM_BIN_DIR` to the `bin` folder
-  of that environment. The W7900 numbers below come from an older build,
-  `stellarmuppet/hrx-system` `main` @ `ad1e21cf40`.
+  `ca2bea57`, artifact `17401667310`. The download needs a GitHub login, and
+  **GitHub deletes it on 4 January 2027 at 02:29 UTC**. Release 0.3.0 on PyPI
+  is too old for this package. This installs the wheel into `~/loom/.venv`. It
+  needs Python 3.12 or later, `git`, `unzip` and a logged-in `gh`:
+
+  ```sh
+  git clone --depth 1 https://github.com/loom-fun/loom-skills
+  loom-skills/skills/loom-setup/scripts/install_loom.sh ~/loom ci:17401667310
+  ```
+
+  SHA-256 of the wheel:
+  `841af1f3fab822ddfdb3573507b1dbc7b6e5b66927353634dfdbead1178e567c`.
+  The W7900 numbers below come from an older build, `stellarmuppet/hrx-system`
+  `main` @ `ad1e21cf40`.
 - **Weights:** the checkpoints above, at their pinned revisions, and
   `tokenizer.json`. `loom-fetch` downloads them (see [Serving](#serving)). To
-  serve from this folder instead, put `model.safetensors` and
-  `speech_tokenizer.safetensors` into `parameter/` for the 1.7B presets, into
+  serve from this folder instead, with `--model=model.json`, put
+  `model.safetensors` and `speech_tokenizer.safetensors` (in the checkpoint:
+  `speech_tokenizer/model.safetensors`) into `parameter/` for the 1.7B presets, into
   `parameter_06b/` for `custom-0.6b` or into `parameter_06b_base/` for
   `base-0.6b`, and `tokenizer.json` next to `model.json`. The three 1.7B
   checkpoints share one folder, so it must hold the one of the chosen preset.
@@ -110,23 +121,35 @@ tools/                           checkpoint checks and the count behind bench/ro
 
 ## Serving
 
-```sh
-export LOOM_BIN_DIR=/path/to/your/environment/bin
+First put the programs, the weights (4.5 GB for `custom`), the tokenizer and
+the voices of one preset into a folder of their own:
 
+```sh
+export LOOM_BIN_DIR=~/loom/.venv/bin
+"$LOOM_BIN_DIR/loom-fetch" model.json --preset=custom --output=./installed --no-lock
+```
+
+`--no-lock` is needed because this repository has no lock file. The card names
+every checkpoint by its commit. If you have the checkpoint already, add
+`--origin=checkpoint_custom=/path/to/Qwen3-TTS-12Hz-1.7B-CustomVoice`. The
+folder holds a copy of `program/`, so fetch again after you change a kernel.
+
+Then start one server. `"event":"ready"` only says that it listens:
+
+```sh
 # GPU: amdgpu://0 is the first one
 "$LOOM_BIN_DIR/loom-serve" --device=amdgpu://0 --pool_backing=elastic \
-  --memory_bytes=10gib --workers=8 --model=model.json --preset=custom \
-  --listen=127.0.0.1:18080
+  --memory_bytes=10gib --workers=8 --model=installed/model.json \
+  --preset=custom --listen=127.0.0.1:18080
 
-# GPU (0.6B CustomVoice; uses parameter_06b/ weights)
-"$LOOM_BIN_DIR/loom-serve" --device=amdgpu://0 --pool_backing=elastic \
-  --memory_bytes=6gib --workers=8 --model=model.json --preset=custom-0.6b \
-  --listen=127.0.0.1:18080
-
-# CPU
+# CPU: correct, but far slower than real time
 "$LOOM_BIN_DIR/loom-serve" --device=task --pool_backing=fixed --workers=8 \
-  --model=model.json --preset=custom --listen=127.0.0.1:18081
+  --model=installed/model.json --preset=custom --listen=127.0.0.1:18080
 ```
+
+For another preset, name it in both commands and give it its own folder, for
+example `--preset=custom-0.6b --output=./installed-06b`. For 0.6B,
+`--memory_bytes=6gib` is enough.
 
 Synthesize (24 kHz mono PCM16):
 
@@ -148,12 +171,6 @@ curl --fail-with-body http://127.0.0.1:18080/v1/audio/speech \
   -d '{"model":"Qwen/Qwen3-TTS-12Hz-1.7B","input":"Nice try.","voice":"friend","response_format":"pcm"}' \
   --output clone.pcm
 ```
-
-`loom-fetch model.json --preset=custom --output=./installed` materializes a
-relocatable card with the pinned HF weights/tokenizer and card voices; the
-materialized card serves with `loom-serve --model=./installed/model.json
---preset=custom` (verified with `--materialize=share` on GPU 1: 27 files,
-smoke pass, deterministic same-seed PCM).
 
 ### Recommended companion voice settings (provisional)
 
@@ -189,7 +206,7 @@ server:
 ```sh
 python3 test/run_compile_reports.py --loom-bin-dir="$LOOM_BIN_DIR"
 python3 test/run_loom_unit.py --loom-bin-dir="$LOOM_BIN_DIR" --device=task
-python3 test/run_loom_unit.py --loom-bin-dir="$LOOM_BIN_DIR" --device=amdgpu://0 --sanitizer=access
+python3 test/run_loom_unit.py --loom-bin-dir="$LOOM_BIN_DIR" --device=amdgpu://0
 python3 test/run_loom_bench.py --loom-bin-dir="$LOOM_BIN_DIR" \
   --device=amdgpu://0 --measure=dispatch_complete --batch-size=32 \
   --max-batches=50 --output=scratch/bench_kernels.json
@@ -206,6 +223,10 @@ python3 test/bench_tts.py --url http://127.0.0.1:18080 \
 python3 test/bakeoff_tts.py --custom-url ... --voicedesign-url ... \
   --base-url ... --pocket-url ... --out scratch/bakeoff
 ```
+
+None of these commands turns on a sanitizer. The access check
+(`loom-test --sanitizer=access`) needs a GPU, and it should be one without a
+display: on Strix Halo we suspect a sanitizer run behind two GPU resets.
 
 V1 reference-oracle scripts: `test/oracle_v1.py` (development-only upstream
 oracle environment) plus the per-stage measurements recorded in
