@@ -2,15 +2,16 @@
 
 A source-defined [Loom](https://github.com/ROCm/hrx-system/tree/main/loom)
 speech model package for the [Qwen3-TTS](https://github.com/QwenLM/Qwen3-TTS)
-12 Hz family, targeting both an AMD Radeon PRO W7900 (`amdgpu://1`,
-`amdgpu:gfx11-generic`) and x86-64 CPU (`--device=task`, `x86:avx2`). The
+12 Hz family. It runs on AMD GPUs of the gfx11 family (`amdgpu:gfx11-generic`,
+tested on a Radeon PRO W7900 and on Strix Halo) and on x86-64 CPUs
+(`--device=task`, `x86:avx2`). The
 package implements the Loom **speech service ABI 2** (`POST /v1/audio/speech`,
 `POST /v1/audio/voices`, streaming PCM blocks) without a PyTorch/ROCm serving
 stack in the middle.
 
 ## Model and variants
 
-- **Checkpoints (all Apache-2.0, ungated, archived read-only under /archive):**
+- **Checkpoints (all Apache-2.0, ungated):**
 
   | HF repo | revision | role |
   | --- | --- | --- |
@@ -18,7 +19,7 @@ stack in the middle.
   | `Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign` | `5ecdb67327fd37bb2e042aab12ff7391903235d3` | VoiceDesign variant |
   | `Qwen/Qwen3-TTS-12Hz-1.7B-Base` | `fd4b254389122332181a7c3db7f27e918eec64e3` | Base clone variant |
   | `Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice` | `85e237c12c027371202489a0ec509ded67b5e4b5` | CustomVoice 0.6B variant |
-  | `Qwen/Qwen3-TTS-12Hz-0.6B-Base` | `5d83992436eae1d760afd27aff78a71d676296fc` | archived, not yet ported |
+  | `Qwen/Qwen3-TTS-12Hz-0.6B-Base` | `5d83992436eae1d760afd27aff78a71d676296fc` | Base clone 0.6B variant |
   | `Qwen/Qwen3-TTS-Tokenizer-12Hz` | `7dd38ad4e9bad454aae9cd937d0cd577604fe229` | codec reference |
 
 - **Card variants / presets (BF16 native weights):**
@@ -40,8 +41,18 @@ stack in the middle.
     stock timbres plus `vivian-zh` and `ryan-zh` bilingual English/Chinese
     IDs, optional `instructions` for style/emotion, and the shared F32 12 Hz
     speech-tokenizer decoder.
+  - `base-0.6b` / preset `base-0.6b` — 0.6B Base; voice cloning from a
+    reference recording as in `base`. No validation run of it is recorded here.
+- **Presets with smaller weights (opt-in):** `custom-q8`, `base-q8`,
+  `custom-0.6b-q8`, `base-0.6b-q8` (talker and code predictor in 8 bits),
+  `custom-q4`, `base-q4` (talker in 4, predictor in 8 bits), `base-q4-c16` (also the codec's
+  convolutions in FP16) and `base-q4-c16-p4` (also the predictor in 4 bits).
+  The server converts the same checkpoints when it loads them. Their audio is
+  not that of the BF16 presets. Neither their speed nor their quality is
+  recorded here.
 - **Output / service:** 24 kHz mono signed PCM16 through speech ABI 2,
-  streaming blocks (first 4 frames = 0.32 s, then 16-frame chunks = 1.28 s),
+  streaming blocks of 2, 4, 8 and then 16 frames (0.16, 0.32, 0.64, 1.28 s;
+  `tts.decode_first_frames` sets the first),
   deterministic greedy test mode (`seed = 0xFFFFFFFFFFFFFFFF`), seeded
   sampling otherwise (Philox counter RNG), and `speed = 1` only.
 - **Tokenizer asset:** `tokenizer.json` from the publisher's converted sibling
@@ -60,6 +71,10 @@ program/model/                   C++/Loom kernels and command programs
   prefill.cxx                    prompt embedding assembly, predictor glue, codec embedding sum, sampling
   commands.cxx                   5 command stages: prefill, predictor, talker, decode, upload
   commands_06b.cxx               0.6B talker/predictor kernels and command stages (included by commands.cxx)
+  q8.cxx / q4.cxx                8-bit and 4-bit projections of the opt-in presets
+  commands_q4*.cxx               command stages of the 4-bit presets
+  weights_q*.loom                checkpoint policies of the opt-in presets
+  vector_math.loom               fused multiply-add for the C++ importer
   config.cxx / weights.loom      variant config defaults and checkpoint policy
 program/service/speech/          ABI 2 prepare/control/voice programs
 voice/custom/*.wav               one-sample stock-voice tags
@@ -67,46 +82,49 @@ voice/design/*.wav               one-sample VoiceDesign tags
 voice/base/reference.wav         clean reference clip for the Base preset (model-generated fixture)
 test/                            smoke, boundary, ASR-loop, bake-off, bench, oracle, unit checks
 docs/porting-notes.md            numerical contract, design notes, dated validation record
-tools/                           checkpoint/tokenizer verification helpers
+docs/reuse.md                    which existing Loom code was compared, and where each file would go in the library
+bench/roofline.json              limits and measured times by kernel group, Strix Halo, preset custom
+bench/decisions.jsonl            what was kept, what was rejected, and why
+tools/                           checkpoint checks and the count behind bench/roofline.json
 ```
 
 ## Requirements
 
-- Loom tooling from `stellarmuppet/hrx-system` `main` @ `ad1e21cf40` (C++
-  frontend + command programs). On this dev host the tip tools are in
-  `/home/stella/workspace/venvs/hrx-serve/bin`.
-- Verified Qwen3-TTS 12 Hz checkpoints at the pinned revisions (HF cache or
-  `/archive` copy; never commit weights). For direct local serving place
-  symlinks/copies next to `model.json` as git-ignored paths:
-  `parameter/model.safetensors` and `parameter/speech_tokenizer.safetensors`
-  for the 1.7B presets (`custom`, `voicedesign`, `base`), or
-  `parameter_06b/model.safetensors` and
-  `parameter_06b/speech_tokenizer.safetensors` for `custom-0.6b`, plus the
-  shared `tokenizer.json`. Select the checkpoint matching the chosen preset
-  (1.7B CustomVoice / VoiceDesign / Base, or 0.6B CustomVoice).
-- A Loom-supported device: AMD Radeon PRO W7900 (`amdgpu://1` in the workspace
-  under the exclusive `gpu-lock`) or x86-64 CPU (`--device=task`,
+- **Loom tools:** `hrx-loom 0.3.1.dev0`, the wheel that the CI of
+  [ROCm/hrx-system](https://github.com/ROCm/hrx-system) built from commit
+  `ca2bea57`. Release 0.3.0 on PyPI is too old for this package. Install the
+  wheel into a Python environment and point `LOOM_BIN_DIR` to the `bin` folder
+  of that environment. The W7900 numbers below come from an older build,
+  `stellarmuppet/hrx-system` `main` @ `ad1e21cf40`.
+- **Weights:** the checkpoints above, at their pinned revisions, and
+  `tokenizer.json`. `loom-fetch` downloads them (see [Serving](#serving)). To
+  serve from this folder instead, put `model.safetensors` and
+  `speech_tokenizer.safetensors` into `parameter/` for the 1.7B presets, into
+  `parameter_06b/` for `custom-0.6b` or into `parameter_06b_base/` for
+  `base-0.6b`, and `tokenizer.json` next to `model.json`. The three 1.7B
+  checkpoints share one folder, so it must hold the one of the chosen preset.
+  Git ignores these paths. Never commit weights.
+- **Device:** a gfx11 GPU or an x86-64 CPU (`--device=task`,
   `--pool_backing=fixed`). `x86:scalar` currently hits the same
   `LOWERING/034` math-policy compiler gap accepted for Qwen3-ASR.
 
 ## Serving
 
 ```sh
-BIN=/home/stella/workspace/venvs/hrx-serve/bin
-cd /home/stella/media-hub-ws/sources/qwen3-tts-loom
+export LOOM_BIN_DIR=/path/to/your/environment/bin
 
-# GPU (W7900, GPU 1 only; wrap the lifecycle in gpu-lock when working in the workspace)
-"$BIN/loom-serve" --device=amdgpu://1 --pool_backing=elastic \
+# GPU: amdgpu://0 is the first one
+"$LOOM_BIN_DIR/loom-serve" --device=amdgpu://0 --pool_backing=elastic \
   --memory_bytes=10gib --workers=8 --model=model.json --preset=custom \
   --listen=127.0.0.1:18080
 
 # GPU (0.6B CustomVoice; uses parameter_06b/ weights)
-"$BIN/loom-serve" --device=amdgpu://1 --pool_backing=elastic \
+"$LOOM_BIN_DIR/loom-serve" --device=amdgpu://0 --pool_backing=elastic \
   --memory_bytes=6gib --workers=8 --model=model.json --preset=custom-0.6b \
   --listen=127.0.0.1:18080
 
 # CPU
-"$BIN/loom-serve" --device=task --pool_backing=fixed --workers=8 \
+"$LOOM_BIN_DIR/loom-serve" --device=task --pool_backing=fixed --workers=8 \
   --model=model.json --preset=custom --listen=127.0.0.1:18081
 ```
 
@@ -153,24 +171,27 @@ listening-packet defaults are:
 - **Base clone:** preset `base`, card voice `reference` or an uploaded voice
   registered via `POST /v1/audio/voices` (x-vector only, no reference text).
 
-The 35-clip blind bake-off packet (all 9 CustomVoice timbres, voice-design
-descriptions, Base clone, Pocket TTS baseline) and rating template are in
-`scratch/bakeoff/`; record final human ratings and chosen settings in
-`scratch/bakeoff/listening_notes.md`.
+The blind listening packet (35 clips: all 9 CustomVoice timbres, voice-design
+descriptions, Base clone, Pocket TTS baseline) is not in this repository.
+`test/bakeoff_tts.py` makes one, with a template for the ratings.
 
 ## Tests and validation
 
-On the dev host run with tip tools (use the workspace `gpu-lock` for GPU
-runs; CPU runs do not take the lock):
+The quick tests need no GPU, no SDK and no weights:
 
 ```sh
-BIN=/home/stella/workspace/venvs/hrx-serve/bin
-python3 test/run_compile_reports.py --loom-bin-dir=$BIN
-python3 test/run_loom_unit.py --loom-bin-dir=$BIN --device=task
-python3 test/run_loom_unit.py --loom-bin-dir=$BIN --device=amdgpu://1 --sanitizer=access
-gpu-lock run --owner tts-port1 --bead sw-tts-nlt.1 --mode benchmark -- \
-  python3 test/run_loom_bench.py --loom-bin-dir=$BIN \
-  --device=amdgpu://1 --measure=dispatch_complete --batch-size=32 \
+python3 -m unittest discover -s test -p 'test_*.py'
+```
+
+The others need the Loom tools, those from `smoke_tts.py` on also a running
+server:
+
+```sh
+python3 test/run_compile_reports.py --loom-bin-dir="$LOOM_BIN_DIR"
+python3 test/run_loom_unit.py --loom-bin-dir="$LOOM_BIN_DIR" --device=task
+python3 test/run_loom_unit.py --loom-bin-dir="$LOOM_BIN_DIR" --device=amdgpu://0 --sanitizer=access
+python3 test/run_loom_bench.py --loom-bin-dir="$LOOM_BIN_DIR" \
+  --device=amdgpu://0 --measure=dispatch_complete --batch-size=32 \
   --max-batches=50 --output=scratch/bench_kernels.json
 
 python3 test/smoke_tts.py --url http://127.0.0.1:18080 --preset custom
@@ -210,8 +231,7 @@ They are scoped to that specific hardware/preset and are not a claim about
 - **OS:** Fedora Linux 45 (KDE Plasma), kernel `7.3.9-300.fc45.x86_64`
 - **GPU runtime config:** 204 W board-power cap per card, runtime PM disabled;
   weights served from the verified local checkpoint copy
-- **Toolchain:** `stellarmuppet/hrx-system` `main` @ `ad1e21cf40`, staged
-  tools in `/home/stella/workspace/venvs/hrx-serve/bin`; package commit
+- **Toolchain:** `stellarmuppet/hrx-system` `main` @ `ad1e21cf40`; package commit
   `7e5977c` (post optimization pass 3); native BF16 talker/predictor and
   native F32 speech-tokenizer decoder (no quantization)
 
@@ -253,6 +273,8 @@ total.
 
 ### Strix Halo (`gfx1151`) `custom-0.6b` optimization results
 
+These numbers are from before commit `c8ba863` of 30 December 2026. Later changes, among them the first block of 2 frames (`ded6450`), are not in them.
+
 Measured on an AMD Ryzen AI Max+ 395 / Radeon 8060S (`gfx1151`, 40 CUs,
 ~228 GB/s LPDDR5X unified memory) running `loom-serve --device=amdgpu://0?completion_spin_ns=2000000 --pool_backing=elastic --memory_bytes=4800000000 --workers=8 --model=model.json --preset=custom-0.6b` with `test/bench_tts.py --preset custom-0.6b --cases short,medium --warm-repeats 3` (concurrency 1, native BF16 talker/predictor and native F32 speech-tokenizer decoder; unoptimized `custom-0.6b` baseline):
 
@@ -268,7 +290,7 @@ Normalized HAL GPU dispatch time (`--device_profiling_mode=dispatch-events --pri
 - **Pass 1:** Register-resident 256-thread (8-wave) top-K sampler with an `O(frame)` LDS repetition-penalty table (13.5× faster, bit-exact token IDs) + load-time `[Cin, Cout, K] -> [K, Cout, Cin]` F32 weight packing and 4-wave `64x32x16` (`4x4` FMA) phase-decomposed transposed convolutions (102.2× faster, 96.85–98.12 dB SNR vs baseline golden PCM).
 - **Pass 2:** Dedicated lean `M=1` wave32 BF16 decode GEMVs (0 LDS, 0 spills, 100% occupancy) with per-wave K-step channel staggering (resolving 4,096 B power-of-2 channel/MALL bank conflicts: `po_decode` 62.6 → 21.6 µs / 193 GB/s, `pdown_decode` 58.6 → 29.0 µs / 212 GB/s), fused `QKV` and non-interleaved `GateUp+SwiGLU` decode kernels, vectorized K-staggered `BFloat8` small-M (`2 <= tokens < 16`) GEMV, and `lds_wg_barrier()` in WMMA publish.
 - **Pass 3:** Load-time `[Cout, Cin, 7] -> [7, Cout, Cin]` F32 packing for all 13 decoder `conv7` weights + 4-wave `64x32x16` dilated `conv7` + hoisted SnakeBeta (constant 6.4 KB LDS across `d=1/3/9`, 100% occupancy), 4-wave `64x32x16` pointwise `conv1 + resadd [+ SnakeBeta]`, and 4-wave coalesced LDS-staged `tts_codec_readout` (`98.7 µs/call`, 33.9× faster). Overall Bucket 2 vocoder conv time dropped 8.34× (1,953 → 234 ms across 15 chunks).
-- **Pass 4:** Reduced `kDecodeFirstFrames` from `8` → `4` (0.32 s first audio block, keeping 16-frame steady-state chunks and exact `kDecodeCompactContext = 10` causal history), cutting TTFA to **~110 ms** with **bit-exact** (`0` sample diffs, `inf dB` SNR) waveform continuity across the chunk-1/chunk-2 seam (`sample 7680`) and zero RTF regression.
+- **Pass 4:** Reduced `kDecodeFirstFrames` from `8` → `4` (`main` has `2` since `ded6450`) (0.32 s first audio block, keeping 16-frame steady-state chunks and exact `kDecodeCompactContext = 10` causal history), cutting TTFA to **~110 ms** with **bit-exact** (`0` sample diffs, `inf dB` SNR) waveform continuity across the chunk-1/chunk-2 seam (`sample 7680`) and zero RTF regression.
 
 **Memory, startup, and portability notes:**
 - Load-time packing (`program/model/weights.loom`) transforms 19 F32 speech-tokenizer conv tensors in **11.1 ms** once at startup with exact byte-length `@require` checks and **zero extra resident VRAM** (`2,267,832,320` B committed for `custom-0.6b`).
@@ -297,7 +319,25 @@ Five changes led here. Each was timed against the version before it, and each le
 | Prefill products with more than 32 tokens read their weights through workgroup memory (`8024d1f`) | First audio of `long` | 180.5 → 138.0 | All three texts: -10.8 % (-12.5 to -9.1) |
 | The codec's late layers skip context rows whose output is thrown away (`969efbf`) | Time per frame | 28.99 → 28.38 | -2.15 % (-2.43 to -1.88) |
 
-**The five changes were never timed together, so there is no measured total.** The gain of the prefill change comes from `long` alone: `short` and `medium` moved by -1.6 % each, which three pairs do not resolve, and the time per frame stayed the same. Between the first two, a fix of the BF16 prefill changed the audio of some prompts with more than 32 tokens. The sampler was timed against that fixed version. The other presets were not timed with these changes.
+**Where the time goes.** The limit is the time that the weights need to come from memory, or that the arithmetic needs if that is longer. Measured with the text `long`:
+
+| Part | Measured (ms) | Limit (ms) |
+| --- | ---: | ---: |
+| **One frame** | **28.4** | **24.3** |
+| Talker, projections | 13.1 | 12.4 |
+| Code predictor, projections | 11.7 | 10.9 |
+| Codec | 1.7 | 0.9 |
+| Attention of talker and predictor | 1.3 | 0.1 |
+| Sampler, norms, sums and copies | 0.4 | under 0.1 |
+| Outside the kernels | 0.2 | not known |
+| **First audio**, block of 2 frames | **135.2** | **61.1** |
+| Prefill of the 84 tokens | 72.7 | 12.5 |
+| Talker and predictor, 2 frames | 52.9 | 46.7 |
+| Codec call, waits and host | 9.6 | 1.9 |
+
+So a frame takes 17 % longer than its limit, and the prefill has the most left to gain. Every kernel group with its bytes and operations is in [`bench/roofline.json`](bench/roofline.json), and what was tried is in [`bench/decisions.jsonl`](bench/decisions.jsonl). The start of a launch is in no limit, and the codec's limit rests on a rate that the GPU may exceed.
+
+**The five changes were never timed together, so there is no measured total.** The gain of the prefill change comes from `long` alone: `short` and `medium` moved by -1.6 % each, which three pairs do not resolve, and the time per frame stayed the same. Between the first two, a fix of the BF16 prefill changed the audio of some prompts with more than 32 tokens. The sampler was timed against that fixed version. The other presets were not timed with these changes. The tests compare samples. No listening test of these versions is recorded.
 
 ### CPU reference
 
@@ -348,24 +388,24 @@ remain launch-light in isolation.
 **Caveats:** the serving set is three fixed lines at seed 0, not a broad
 corpus; cold numbers are a single fresh-model request; long uses one warm
 repeat. TTFA measures time to the first audio block (0.64 s / 8 frames in the
-historical W7900 baseline table above; 0.32 s / 4 frames after Pass 4), not
-full synthesis time. The F32 decoder preserves native checkpoint precision and bit-exact
+historical W7900 baseline table above; 0.32 s / 4 frames after Pass 4; 0.16 s /
+2 frames on `main` since `ded6450`), not full synthesis time. The F32 decoder preserves native checkpoint precision and bit-exact
 output relative to the pre-optimization port (76.01 dB SNR against the native
 F32 reference oracle in V1); no quantization is used. V3 ASR loop-back and V4
 human listening are separate from these performance numbers; the 35-clip
-blind bake-off packet and notes are in `scratch/bakeoff/`. The tables above
+blind bake-off packet is not in this repository. The W7900 tables above
 cover the 1.7B CustomVoice (`custom`) preset on the specific W7900 host and
-204 W GPU cap listed above; `custom-0.6b` is implemented (`0.6B-Base`
-remains unported), and no Vulkan path is claimed for this package. Expect
+204 W GPU cap listed above, and no Vulkan path is claimed for this package. Expect
 different absolute latencies on other hardware, and CPU timings use the
 portable scalar fallback.
 
 ### Upstream SDK compatibility & guarded device tooling
 
-This branch reconciles `main` (`vector_math.loom` upstream-SDK build compatibility, guarded device scripts in `test/device_*.py` and `test/judge_pair.py`, `docs/reuse.md`, and `pcm_sha256` tracking in `test/bench_tts.py`) with `custom-0.6b` and Strix Halo Passes 1–8 (`perf/pass5-qwen3-tts`, now the tag `archive/perf/pass5-qwen3-tts`):
+Commit `c8ba863` of 30 December 2026 reconciled `main` (`vector_math.loom` upstream-SDK build compatibility, guarded device scripts in `test/device_*.py` and `test/judge_pair.py`, `docs/reuse.md`, and `pcm_sha256` tracking in `test/bench_tts.py`) with `custom-0.6b` and Strix Halo Passes 1–8 (`perf/pass5-qwen3-tts`, now the tag `archive/perf/pass5-qwen3-tts`):
 
 - **Fused multiply-add:** All 259 vector FMA calls use `vector_fmaf(...)` backed by `program/model/vector_math.loom` (`@qwen_tts_fmaf4` / `@qwen_tts_fmaf8`), so upstream `hrx-loom 0.3.1.dev0` (`ca2bea57`) compiles the full package directly.
 - **Unified verification (Strix Halo, `hrx-loom 0.3.1.dev0`):** `25/25` Loom unit tests pass on both `x86:avx2` (`task`) and `amdgpu:gfx11-generic` (`amdgpu://0`); `1,203/1,203` compile reports pass across `x86:avx512`, `x86:avx2`, `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`, and `amdgpu:gfx90a` (including `m0`/`m1` control roots and 19 command links).
+- **`main` on 1 January 2027**, same SDK: 38 of 38 unit cases pass on the CPU (`x86:avx2`), and 522 of 522 compile reports for `x86:avx2` and `amdgpu:gfx11-generic`. On the GPU the 35 cases of `kernels_test.loom` and `q8_test.loom` pass. `q4_test.loom` has not run there since `969efbf`.
 
 ## Status and known limits
 
@@ -393,8 +433,9 @@ baseline 20–26). Known limits:
   transcript channel/ABI extension.
 - **0.6B variants:** `Qwen3-TTS-12Hz-0.6B-CustomVoice` is implemented as
   variant/preset `custom-0.6b` (`tts.model_size=1`,
-  `program/model/commands_06b.cxx`, `parameter_06b/`);
-  `Qwen3-TTS-12Hz-0.6B-Base` remains archived and unported. The V1–V5
+  `program/model/commands_06b.cxx`, `parameter_06b/`) and
+  `Qwen3-TTS-12Hz-0.6B-Base` as `base-0.6b`. No validation of `base-0.6b` is
+  recorded. The V1–V5
   oracle, full-corpus ASR loop-back, and W7900 benchmark tables above cover
   the 1.7B family; W7900 V5 and full-corpus V1/V3/V4 runs for `custom-0.6b`
   are not yet recorded (Strix Halo `custom-0.6b` `bench_tts.py`, smoke,

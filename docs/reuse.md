@@ -69,6 +69,24 @@ pointwise and per-channel convolutions, the attention of the prefill and the pac
 | `tts_base_*`: spectrogram and speaker vector of the Base model | Nothing found | Runs only for a cloned voice |
 | `program/service/speech/` | Pocket TTS `prepare.loom`, `control.loom`, `voice.loom` | Same interface: all seven `speech_*_v2` functions have the same arguments and results. The code behind them is ours |
 
+## File mapping
+
+Target: `model/Qwen/Qwen3-TTS-12Hz/` in the library, one folder for all five checkpoints. Not tried with the library's
+own build or checks.
+
+| Here | There |
+|---|---|
+| `model.json`, `README.md`, `LICENSE`, `NOTICE` | Same names at the model root |
+| Missing here | `model.json.lock`, and `OVERVIEW.md` from the first half of `docs/porting-notes.md` |
+| `program/model/commands*.cxx`, `config.cxx`, `model.h`, `weights*.loom` | `program/`: command stages, settings and checkpoint policies |
+| `program/model/linear.cxx`, `talker.cxx`, `prefill.cxx`, `codec.cxx`, `base.cxx`, `q8.cxx`, `q4.cxx` | `program/kernel/`, one operation per file. Today each of them holds many operations, and the shared bodies next to the launches |
+| The bodies without a launch in these files, `model_math.h`, `vector_math.loom` | `program/` until a second model needs them, then `motif/` |
+| `program/service/speech/` | `program/`, as `prepare`, `control` and `voice` of Pocket TTS |
+| `voice/` | Same folder at the model root |
+| `test/loom/*_test.loom`, `test/loom/test_*.cxx`, `test/loom/bench_kernels.loom`, `test/loom/fixtures/` | `test/` |
+| `test/*.py`, `tools/*.py` | `test/` for oracles and checks, `tools/` for the preparation of checkpoints |
+| `bench/`, `docs/`, `tools/estimate_roofline.py` | Not contributed |
+
 ## Search
 
 The kernel names of nine published ports: the two above and LFM3-Omni-2B, Llama-3.2-3B, Qwen3.5-4B, Qwen3.5-35B-A3B,

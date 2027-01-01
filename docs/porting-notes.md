@@ -23,6 +23,9 @@ speech tokenizer repo contains only the codec reference checkpoint.
 | `Qwen/Qwen3-TTS-12Hz-0.6B-Base` | `5d83992436eae1d760afd27aff78a71d676296fc` | `/archive/checkpoints/huggingface/Qwen/Qwen3-TTS-12Hz-0.6B-Base/5d83992436eae1d760afd27aff78a71d676296fc/` | `Qwen__Qwen3-TTS-12Hz-0.6B-Base__5d839924.sha256` |
 | `Qwen/Qwen3-TTS-Tokenizer-12Hz` | `7dd38ad4e9bad454aae9cd937d0cd577604fe229` | `/archive/checkpoints/huggingface/Qwen/Qwen3-TTS-Tokenizer-12Hz/7dd38ad4e9bad454aae9cd937d0cd577604fe229/` | `Qwen__Qwen3-TTS-Tokenizer-12Hz__7dd38ad4.sha256` |
 
+The paths under `/archive` are those of the workstation of 2026-12-25. Elsewhere, take the
+same files from Hugging Face at these revisions.
+
 All six archive directories were verified to have zero writable files; records
 for all six are in `/archive/manifests/assets.jsonl`, with per-file checksums in
 `/archive/manifests/checksums/`. Provenance is also recorded in the workspace
@@ -364,7 +367,7 @@ roster is lead/ada/grace/lin/it; the current hash is already acked by lead).
   x86.scalar.core before legalizing vector.mulf`), the same accepted exception
   as Qwen3-ASR; `x86:avx2` is the validated CPU target.
 - **Isolated kernel benchmarks (idle GPU 1, `gpu-lock` mode benchmark, 204 W):**
-  `test/run_loom_bench.py --loom-bin-dir=/home/stella/workspace/venvs/hrx-serve/bin
+  `test/run_loom_bench.py --loom-bin-dir="$LOOM_BIN_DIR"
   --device=amdgpu://1 --measure=dispatch_complete --batch-size=32
   --max-batches=50 --output=scratch/bench_kernels.json` imports
   `program/model/commands.cxx`, appends `test/loom/bench_kernels.loom`, and
@@ -557,8 +560,8 @@ roster is lead/ada/grace/lin/it; the current hash is already acked by lead).
 
 Packet generator: `test/bakeoff_tts.py` writes WAVs, a blind manifest, a
 separate answer key and a listening-notes template. **Packet generated
-2026-12-25 under `gpu-lock` (owner `tts-port1`, mode functional) at
-`/home/stella/media-hub-ws/scratch/bakeoff/`:**
+2026-12-25 under `gpu-lock` (owner `tts-port1`, mode functional)
+on that workstation. It is not in this repository:**
 
 - `wav/` — **35 clips**, valid 24 kHz mono PCM16, 2.4–23.6 s, peaks
   12,017–26,507/32,767, no clipping; manifest hashes and durations verified
@@ -863,7 +866,7 @@ portability:
 
 ## Upstream SDK reconciliation (2026-12-30)
 
-This branch merges Strix Halo Passes 1–8 and `custom-0.6b` (`perf/pass5-qwen3-tts`, now the tag `archive/perf/pass5-qwen3-tts`) onto `main` (`230ba20`), preserving:
+Commit `c8ba863` brought Strix Halo Passes 1–8 and `custom-0.6b` (`perf/pass5-qwen3-tts`, now the tag `archive/perf/pass5-qwen3-tts`) onto `main` (`230ba20`). It kept:
 
 - **Upstream `hrx-loom 0.3.1.dev0` (`ca2bea57`) compatibility:** `program/model/vector_math.loom` defines `@qwen_tts_fmaf4` and `@qwen_tts_fmaf8` (wrapping `vector.fmaf`), and all 259 `loom::vector::fmaf(` calls in `program/model/{codec,linear,talker}.cxx` use `vector_fmaf(`. `model.json`, `test/run_compile_reports.py`, `test/run_loom_unit.py`, and `test/run_loom_bench.py` link/merge `program/model/vector_math.loom`.
 - **Guarded device & benchmark tooling:** `test/device_guard.py`, `test/device_smoke.py`, `test/device_baseline.py`, `test/device_profile.py`, `test/judge_pair.py`, `tools/compare_gpu_objects.py`, `tools/count_12bit_rows.py`, `docs/reuse.md`, and `pcm_sha256` in `test/bench_tts.py`.
@@ -879,10 +882,13 @@ launch against the run before and against the run after. They have no confidence
 lot, the table says by how much. The last two rows are exceptions: the first of them is a single comparison with our
 kernel first, the second was timed in the whole model.
 
-The floor of a group is the least time it can take on this machine: its bytes at 228 GB/s, for the attention also
-1.35 µs per launch. A group is **done** when its floor is at least 90 % of its measured time, or when less than 1 % of a
-frame is left to gain. Everything else is **open**: a slower form does not show that there is no faster one. The measured
-times are from a profile of `8024d1f` with a text of 284 frames.
+The floor of a group is the least time it can take on this machine: its bytes at 228 GB/s. It leaves out the start of
+a launch, and an empty launch takes 1.35 µs. The floors of all groups for the version on `main` are in
+[`bench/roofline.json`](../bench/roofline.json), the decisions in [`bench/decisions.jsonl`](../bench/decisions.jsonl).
+
+A group is **done** when its floor is at least 90 % of its measured time, or when less than 1 % of a frame is left to
+gain. Everything else is **open**: a slower form does not show that there is no faster one. The measured times are from a
+profile of `8024d1f` with a text of 284 frames.
 
 | Tried | Time per launch | State |
 |---|---|---|
@@ -892,7 +898,7 @@ times are from a profile of `8024d1f` with a text of 284 frames.
 | Predictor `q`/`k`/`v` and `gate`/`up`: 32 columns at a time | `q`/`k`/`v` -19.4 and -15.2 %, `gate`/`up` -5.9 and -5.0 %. The form taken over: -18.0 and -15.8 %, -14.0 and -12.8 % | `gate`/`up` **done**, the floor is 97.3 % of the measured time. `q`/`k`/`v` **open**, 89.2 % |
 | Same: all loads first, launch shape as before | `q`/`k`/`v` -10.0 and -7.3 %, `gate`/`up` +11.3 and +11.3 % | Same |
 | Same: four waves of one row per workgroup | `q`/`k`/`v` -17.5 and -15.5 %, `gate`/`up` -10.4 and -10.2 % | Same |
-| Attention, one token: 16 key values per lane | Predictor +43 %. Talker at position 221 +10 %, but our own runs differ by 10.7 % | **Open.** The attention takes 1.31 ms per frame, its floor is 0.25 ms. All four forms are slower in the predictor. For the talker only the next one is decided |
+| Attention, one token: 16 key values per lane | Predictor +43 %. Talker at position 221 +10 %, but our own runs differ by 10.7 % | **Open.** The attention takes 1.31 ms per frame, its floor is 0.12 ms. Its 103 launches take at least another 0.14 ms. All four forms are slower in the predictor. For the talker only the next one is decided |
 | Same: rows shared out over the waves | Talker with 245 rows +11.3 and +12.8 %, with 60 rows -9.4 and -2.0 %, with 600 rows -0.8 and -0.5 %. Predictor +36.4 and +37.3 % | **Open**, see above |
 | Same: 16 instead of 8 rows requested at once | Predictor +22.8 and +21.5 %. Talker +6.9 and +13.0 %, but our own runs differ by 21.6 % | **Open**, see above |
 | Same: three launches, as in the Qwen3-1.7B port | Predictor +72.2 and +72.6 %. Talker: see the reuse record | **Open**, see above |
@@ -906,9 +912,9 @@ times are from a profile of `8024d1f` with a text of 284 frames.
   field; implemented `x_vector_only_mode`. A future ABI extension or upload
   option should carry reference text plus codec-encoder reference codes for
   ICL quality; the x-vector path is already working and validated.
-- **0.6B Base:** `Qwen3-TTS-12Hz-0.6B-Base` checkpoint is archived but not
-  yet ported (`Qwen3-TTS-12Hz-0.6B-CustomVoice` is implemented as preset
-  `custom-0.6b`; see §0.6B CustomVoice variant above).
+- **0.6B Base:** implemented as preset `base-0.6b` since `c485ba0`. No
+  validation run of it is recorded in these notes, nor of the presets with
+  8-bit, 4-bit and FP16 weights.
 - **`x86:scalar`** compiler math-policy gap LOWERING/034 confirmed; `x86:avx2`
   is the supported CPU reference.
 - **Human listening** (V4): lead reported no obvious output quality issues on

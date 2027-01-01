@@ -75,12 +75,11 @@ def main():
         resolved = shutil.which(name)
         if resolved:
             candidates.append(pathlib.Path(resolved))
-        candidates.append(pathlib.Path("/home/stella/workspace/venvs/hrx-serve/bin") / name)
         candidates.append(ROOT.parent.parent / ".venv" / "bin" / name)
         for candidate in candidates:
             if candidate.exists():
                 return str(candidate)
-        raise SystemExit(f"missing tool: {name}; pass --loom-bin-dir")
+        raise SystemExit(f"missing tool: {name}; set LOOM_BIN_DIR or pass --loom-bin-dir")
 
     loom_link = tool("loom-link")
     loom_test = tool("loom-test")

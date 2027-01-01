@@ -3,13 +3,14 @@
 
 import argparse
 import concurrent.futures
+import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BIN = pathlib.Path("/home/stella/workspace/venvs/hrx-serve/bin")
 
 
 def run(cmd, cwd=ROOT, timeout=1800):
@@ -19,13 +20,17 @@ def run(cmd, cwd=ROOT, timeout=1800):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--loom-bin-dir", default=str(BIN))
+    parser.add_argument("--loom-bin-dir", default=os.environ.get("LOOM_BIN_DIR"),
+                        help="folder of the Loom tools; default: LOOM_BIN_DIR, then PATH")
     parser.add_argument("--out", default=str(ROOT / "scratch" / "compile_reports"))
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--targets", default="x86:avx2,amdgpu:gfx11-generic")
     parser.add_argument("--skip-control", action="store_true")
     args = parser.parse_args()
-    bin_dir = pathlib.Path(args.loom_bin_dir)
+    found = args.loom_bin_dir or os.path.dirname(shutil.which("loom-import-cxx") or "")
+    if not found:
+        parser.error("no Loom tools: set LOOM_BIN_DIR or pass --loom-bin-dir")
+    bin_dir = pathlib.Path(found)
     out = pathlib.Path(args.out)
     imp = out / "import"
     imp.mkdir(parents=True, exist_ok=True)

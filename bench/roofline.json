@@ -47,6 +47,6 @@
   "The limits of the codec groups rest on the F32 rate. The unit may do more, so they may be too high.",
   "The codec's intermediate results are not counted. In its last layers they are larger than the weights.",
   "The launch of a kernel is in no limit.",
-  "No kernel above 1 % of its row runs with one lane per workgroup. They have 32, 128 or 256 lanes."
+  "No kernel above 1 % of its row runs with one lane per workgroup. They have 32 to 256."
  ]
 }
