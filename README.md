@@ -180,6 +180,13 @@ curl --fail-with-body http://127.0.0.1:18080/v1/audio/speech \
   --output clone.pcm
 ```
 
+Followed in a fresh clone on Strix Halo on 1 January 2027, with the preset
+`custom`: installing the SDK, `loom-fetch` with `--origin`, the GPU server, the
+first request, and on the GPU the unit cases and the kernel benchmark below. The
+CPU server started and spoke, but its request was stopped after about 12 minutes,
+before the end. Not followed: downloading the weights, the voice upload, the other
+presets and the other tests.
+
 ### Recommended companion voice settings (provisional)
 
 Pending the human V4 blind listening rating, the ASR/intelligibility and

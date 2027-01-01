@@ -875,6 +875,20 @@ Commit `c8ba863` brought Strix Halo Passes 1–8 and `custom-0.6b` (`perf/pass5-
 - **Guarded device & benchmark tooling:** `test/device_guard.py`, `test/device_smoke.py`, `test/device_baseline.py`, `test/device_profile.py`, `test/judge_pair.py`, `tools/compare_gpu_objects.py`, `tools/count_12bit_rows.py`, `docs/reuse.md`, and `pcm_sha256` in `test/bench_tts.py`.
 - **Verification:** `25/25` unit tests pass on both `x86:avx2` (`task`) and `amdgpu:gfx11-generic` (`amdgpu://0`); `1,203/1,203` compile reports pass across `x86:avx512`, `x86:avx2`, `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`, and `amdgpu:gfx90a` (195 kernel roots × 6 targets + 14 control roots + 19 command links).
 
+## Packages that could not start (`5574533` to `26d6384`)
+
+From `5574533` (30 December 2026) to `26d6384`, a package installed with `loom-fetch` could not start, whatever the
+preset. `loom-fetch` copies only the files that `model.json` names. Every program of the card includes `q8.cxx`, and none
+named it. The presets with 8-bit weights also lacked `weights_q8.loom`. Served from the repository, both files are found,
+so no check noticed.
+
+- **Tried:** `26d6384` with the preset `custom`, installed with `loom-fetch` into an empty folder of a fresh clone. The
+  server stopped with `file 'q8.cxx' not found`. Installed in the same way from `287844b`, which names both files, it
+  speaks, and two texts have the same samples as before.
+- **Found by reading only:** the first commit, the commits in between and the other presets.
+- **Check:** `test/test_card_files.py`, one of the quick tests, now compares the card with the includes of every program
+  and with the weight file of every preset.
+
 ## Strix Halo: tried and not taken over
 
 As of 1 January 2027, on `gfx1151`, for the 1.7B model with the preset `custom`. What was taken over is in the
