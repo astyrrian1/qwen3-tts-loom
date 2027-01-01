@@ -277,17 +277,17 @@ Normalized HAL GPU dispatch time (`--device_profiling_mode=dispatch-events --pri
 
 ### Strix Halo (`gfx1151`) `custom` (1.7B, BF16)
 
-**One frame, 80 ms of audio, takes about 29 ms.** The first audio comes after 117 to 138 ms.
+**One frame, 80 ms of audio, takes about 28.5 ms.** The first audio comes after 116 to 139 ms.
 
 | Case | Time per frame (ms) | First audio (ms) | RTF |
 | --- | ---: | ---: | ---: |
-| `short` | 29.2 | 117 | 0.375 |
-| `medium` | 29.0 | 120 | 0.371 |
-| `long` | 29.4 | 138 | 0.370 |
+| `short` | 28.3 | 117 | 0.364 |
+| `medium` | 28.2 | 118 | 0.361 |
+| `long` | 28.4 | 135 | 0.359 |
 
-Median of three runs with seed 0, one request at a time, measured on 31 December 2026 with the program of `8024d1f` and `hrx-loom 0.3.1.dev0` on the machine above. The version before it ran in turn. The memory pool peaked at 4.62 GiB. The measurement is older than `e6af3cc`, which adds the optional Q4 and FP16 presets and also changes source files that `custom` uses. The speed was not measured again after it.
+Median of three runs with seed 0, one request at a time, measured on 1 January 2027 (UTC) with the program of `969efbf` and `hrx-loom 0.3.1.dev0` on the machine above. The version before it, `d0efcfc`, ran in turn. The memory pool peaked at 4.62 GiB. In a second session about 25 minutes later the same program was about 1 % slower: 28.4 to 28.8 ms per frame, and 116 to 139 ms to the first audio. So only runs that take turns can be compared.
 
-Four kernel changes led here. Each was timed against the version before it, and each left the PCM of seven texts unchanged:
+Five changes led here. Each was timed against the version before it, and each left the PCM of seven texts unchanged:
 
 | Change | Measured | Before → after (ms) | Change (95 % interval) |
 | --- | --- | ---: | ---: |
@@ -295,8 +295,9 @@ Four kernel changes led here. Each was timed against the version before it, and 
 | Sampler finds the top 50 scores by counting | Time per frame | 30.91 → 30.50 | -1.34 % (-2.36 to -0.31) |
 | Four one-token projections read one weight row per wave (`849f876`) | Time per frame | 30.94 → 29.41 | -4.8 % (-7.0 to -2.5, a 99 % interval) |
 | Prefill products with more than 32 tokens read their weights through workgroup memory (`8024d1f`) | First audio of `long` | 180.5 → 138.0 | All three texts: -10.8 % (-12.5 to -9.1) |
+| The codec's late layers skip context rows whose output is thrown away (`969efbf`) | Time per frame | 28.99 → 28.38 | -2.15 % (-2.43 to -1.88) |
 
-**The four changes were never timed together, so there is no measured total.** The gain of the last one comes from `long` alone: `short` and `medium` moved by -1.6 % each, which three pairs do not resolve, and the time per frame stayed the same. Between the first two, a fix of the BF16 prefill changed the audio of some prompts with more than 32 tokens. The sampler was timed against that fixed version. The other presets were not timed with these changes.
+**The five changes were never timed together, so there is no measured total.** The gain of the prefill change comes from `long` alone: `short` and `medium` moved by -1.6 % each, which three pairs do not resolve, and the time per frame stayed the same. Between the first two, a fix of the BF16 prefill changed the audio of some prompts with more than 32 tokens. The sampler was timed against that fixed version. The other presets were not timed with these changes.
 
 ### CPU reference
 
@@ -361,7 +362,7 @@ portable scalar fallback.
 
 ### Upstream SDK compatibility & guarded device tooling
 
-This branch reconciles `main` (`vector_math.loom` upstream-SDK build compatibility, guarded device scripts in `test/device_*.py` and `test/judge_pair.py`, `docs/reuse.md`, and `pcm_sha256` tracking in `test/bench_tts.py`) with `custom-0.6b` and Strix Halo Passes 1–8 (`perf/pass5-qwen3-tts`):
+This branch reconciles `main` (`vector_math.loom` upstream-SDK build compatibility, guarded device scripts in `test/device_*.py` and `test/judge_pair.py`, `docs/reuse.md`, and `pcm_sha256` tracking in `test/bench_tts.py`) with `custom-0.6b` and Strix Halo Passes 1–8 (`perf/pass5-qwen3-tts`, now the tag `archive/perf/pass5-qwen3-tts`):
 
 - **Fused multiply-add:** All 259 vector FMA calls use `vector_fmaf(...)` backed by `program/model/vector_math.loom` (`@qwen_tts_fmaf4` / `@qwen_tts_fmaf8`), so upstream `hrx-loom 0.3.1.dev0` (`ca2bea57`) compiles the full package directly.
 - **Unified verification (Strix Halo, `hrx-loom 0.3.1.dev0`):** `25/25` Loom unit tests pass on both `x86:avx2` (`task`) and `amdgpu:gfx11-generic` (`amdgpu://0`); `1,203/1,203` compile reports pass across `x86:avx512`, `x86:avx2`, `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`, and `amdgpu:gfx90a` (including `m0`/`m1` control roots and 19 command links).

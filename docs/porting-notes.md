@@ -863,11 +863,42 @@ portability:
 
 ## Upstream SDK reconciliation (2026-12-30)
 
-This branch merges Strix Halo Passes 1–8 and `custom-0.6b` (`perf/pass5-qwen3-tts`) onto `main` (`230ba20`), preserving:
+This branch merges Strix Halo Passes 1–8 and `custom-0.6b` (`perf/pass5-qwen3-tts`, now the tag `archive/perf/pass5-qwen3-tts`) onto `main` (`230ba20`), preserving:
 
 - **Upstream `hrx-loom 0.3.1.dev0` (`ca2bea57`) compatibility:** `program/model/vector_math.loom` defines `@qwen_tts_fmaf4` and `@qwen_tts_fmaf8` (wrapping `vector.fmaf`), and all 259 `loom::vector::fmaf(` calls in `program/model/{codec,linear,talker}.cxx` use `vector_fmaf(`. `model.json`, `test/run_compile_reports.py`, `test/run_loom_unit.py`, and `test/run_loom_bench.py` link/merge `program/model/vector_math.loom`.
 - **Guarded device & benchmark tooling:** `test/device_guard.py`, `test/device_smoke.py`, `test/device_baseline.py`, `test/device_profile.py`, `test/judge_pair.py`, `tools/compare_gpu_objects.py`, `tools/count_12bit_rows.py`, `docs/reuse.md`, and `pcm_sha256` in `test/bench_tts.py`.
 - **Verification:** `25/25` unit tests pass on both `x86:avx2` (`task`) and `amdgpu:gfx11-generic` (`amdgpu://0`); `1,203/1,203` compile reports pass across `x86:avx512`, `x86:avx2`, `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`, and `amdgpu:gfx90a` (195 kernel roots × 6 targets + 14 control roots + 19 command links).
+
+## Strix Halo: tried and not taken over
+
+As of 1 January 2027, on `gfx1151`, for the 1.7B model with the preset `custom`. What was taken over is in the
+[reuse record](reuse.md).
+
+Each form ran on its own, without the model, between two runs of our own kernel. So there are two numbers: its time per
+launch against the run before and against the run after. They have no confidence interval. Where our own runs differed a
+lot, the table says by how much. The last two rows are exceptions: the first of them is a single comparison with our
+kernel first, the second was timed in the whole model.
+
+The floor of a group is the least time it can take on this machine: its bytes at 228 GB/s, for the attention also
+1.35 µs per launch. A group is **done** when its floor is at least 90 % of its measured time, or when less than 1 % of a
+frame is left to gain. Everything else is **open**: a slower form does not show that there is no faster one. The measured
+times are from a profile of `8024d1f` with a text of 284 frames.
+
+| Tried | Time per launch | State |
+|---|---|---|
+| Talker `gate`/`up` and `q`/`k`/`v`: one wave per weight row | `gate`/`up` -4.7 and -3.2 %, `q`/`k`/`v` -14.3 and -7.4 %. Our own runs differ by up to 4.7 and 9.4 % | **Done.** The floor is 94.5 and 90.0 % of the measured time |
+| Residual and next norm in one launch | Not timed | **Done.** Two launches are left to save, together 0.025 ms per frame, less than 0.1 % |
+| First audio blocks of 4, 4, 8 and 8 frames | Not timed | **Done.** With the blocks on `main` (2, 4, 8, then 16 frames) playback never has to wait after the first block, so nothing is left to gain. By calculation the audio would also change from frame 84 on |
+| Predictor `q`/`k`/`v` and `gate`/`up`: 32 columns at a time | `q`/`k`/`v` -19.4 and -15.2 %, `gate`/`up` -5.9 and -5.0 %. The form taken over: -18.0 and -15.8 %, -14.0 and -12.8 % | `gate`/`up` **done**, the floor is 97.3 % of the measured time. `q`/`k`/`v` **open**, 89.2 % |
+| Same: all loads first, launch shape as before | `q`/`k`/`v` -10.0 and -7.3 %, `gate`/`up` +11.3 and +11.3 % | Same |
+| Same: four waves of one row per workgroup | `q`/`k`/`v` -17.5 and -15.5 %, `gate`/`up` -10.4 and -10.2 % | Same |
+| Attention, one token: 16 key values per lane | Predictor +43 %. Talker at position 221 +10 %, but our own runs differ by 10.7 % | **Open.** The attention takes 1.31 ms per frame, its floor is 0.25 ms. All four forms are slower in the predictor. For the talker only the next one is decided |
+| Same: rows shared out over the waves | Talker with 245 rows +11.3 and +12.8 %, with 60 rows -9.4 and -2.0 %, with 600 rows -0.8 and -0.5 %. Predictor +36.4 and +37.3 % | **Open**, see above |
+| Same: 16 instead of 8 rows requested at once | Predictor +22.8 and +21.5 %. Talker +6.9 and +13.0 %, but our own runs differ by 21.6 % | **Open**, see above |
+| Same: three launches, as in the Qwen3-1.7B port | Predictor +72.2 and +72.6 %. Talker: see the reuse record | **Open**, see above |
+| Prefill products through workgroup memory, fewer than 33 tokens, timed at `gate` | One block of weights at a time: +0.3 and -2.0 % with 16 tokens, -11.2 and +0.1 % with 23. Four blocks: +11.6 and +10.0 %, +5.9 and +4.4 % | **Open.** In a text of 84 tokens the floor of the prefill is 17 % of its measured time |
+| Prefill products from 33 tokens on: four waves share 64 rows of weights in workgroup memory, for up to 128 tokens | With 84 tokens `gate` +56.4 %, `down` +75.3 %, `q` +40.1 %, `o` +32.9 %, `k`/`v` +19.5 %. Same bits. The cause was not measured | **Open**, see above |
+| Same products: waves that need the same weights run side by side, so the weights come from memory once and not once for every 64 tokens | In the whole model, time to first audio, ten pairs against `969efbf`, 95 % intervals: `long` -4.9 % (-5.5 to -4.3), `medium` +2.4 % (+0.9 to +3.9), `short` +4.1 % (+3.0 to +5.2). Same bits | **Open.** A gain and a loss: `long` has 84 tokens and gains. `medium` has 48 and `short` 34, and up to 64 tokens the order of the work is the same as before. Why they lose is not known. Next: the new order only from 65 tokens on |
 
 ## Remaining limits and follow-ups
 

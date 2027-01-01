@@ -1,6 +1,6 @@
 # Reuse record
 
-Which existing Loom code does the same work as our kernels, and what came of each comparison. As of 2026-12-31, measured
+Which existing Loom code does the same work as our kernels, and what came of each comparison. As of 2027-01-01, measured
 on a Strix Halo (gfx1151).
 
 - **Taken over:** its form is in our kernel, adapted to our weights and state. The line names the commit.
@@ -54,6 +54,7 @@ timed against `8f12c42`, the version before both.
 | Same | | Pocket TTS, convolutions | **Does not fit**, format: BF16 weights, ours are F32 |
 | Same | | Kokoro, `linear_conv.cxx` | **Does not fit**, format: channels first, ours has time first |
 | Prefill, products from 16 tokens on | 0.39, 110 ms per request | Library `linear_tiled.loom`; MiniCPM-V port, `@g_gemm_f16_store` | **Taken over** in `8024d1f` for 33 tokens or more, in our order of additions: 16 x 64 weights at a time go through workgroup memory. Launched alone with 39 and 103 tokens: `gate`/`up` -28 to -50 %, `down` -67 to -81 %, `q`, `k`, `v` and `o` -30 to -46 %. With fewer tokens it is **slower**, at `gate`/`up` +4 to +6 % with 23 and +10 to +12 % with 16, so our old form stays there. Same bits. **In the model only `gate` and `up` gained:** in the long text, 84 tokens, they take 37.9 instead of 80.4 ms per request. `down` takes 12.5 instead of 12.4 ms, `q`, `k`, `v` and `o` together 18.6 instead of 16.9. That is one profile before and one after. Why the launches alone promise more is not known |
+| Same, from 33 tokens on | | Generator, `gen_gemm.py`: the waves of a workgroup share a tile of weights in workgroup memory | **Slower** in every shape. Built after its design with four waves, 64 rows and up to 128 tokens, in our order of additions. Launched alone with 84 tokens: `gate` +56.4 %, `down` +75.3 %, `q` +40.1 %, `o` +32.9 %, `k` and `v` +19.5 %. One comparison, our kernel first. Same bits |
 
 ## Groups with less than 1 % of a frame
 
