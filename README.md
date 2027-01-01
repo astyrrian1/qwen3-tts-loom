@@ -80,7 +80,7 @@ program/service/speech/          ABI 2 prepare/control/voice programs
 voice/custom/*.wav               one-sample stock-voice tags
 voice/design/*.wav               one-sample VoiceDesign tags
 voice/base/reference.wav         clean reference clip for the Base preset (model-generated fixture)
-test/                            smoke, boundary, ASR-loop, bake-off, bench, oracle, unit checks
+test/                            smoke, boundary, ASR-loop, bake-off, bench, oracle, unit (incl. q4_c16_p4)
 docs/porting-notes.md            numerical contract, design notes, dated validation record
 docs/reuse.md                    which existing Loom code was compared, and where each file would go in the library
 bench/roofline.json              limits and measured times by kernel group, Strix Halo, preset custom
@@ -435,13 +435,13 @@ cover the 1.7B CustomVoice (`custom`) preset on the specific W7900 host and
 different absolute latencies on other hardware, and CPU timings use the
 portable scalar fallback.
 
-### Upstream SDK compatibility & guarded device tooling
+### Upstream SDK compatibility
 
-Commit `c8ba863` of 30 December 2026 reconciled `main` (`vector_math.loom` upstream-SDK build compatibility, guarded device scripts in `test/device_*.py` and `test/judge_pair.py`, `docs/reuse.md`, and `pcm_sha256` tracking in `test/bench_tts.py`) with `custom-0.6b` and Strix Halo Passes 1–8 (`perf/pass5-qwen3-tts`, now the tag `archive/perf/pass5-qwen3-tts`):
+Commit `c8ba863` of 30 December 2026 reconciled `main` (`vector_math.loom` upstream-SDK build compatibility, `docs/reuse.md`, and `pcm_sha256` tracking in `test/bench_tts.py`) with `custom-0.6b` and Strix Halo Passes 1–8 (`perf/pass5-qwen3-tts`, now the tag `archive/perf/pass5-qwen3-tts`):
 
 - **Fused multiply-add:** All 259 vector FMA calls use `vector_fmaf(...)` backed by `program/model/vector_math.loom` (`@qwen_tts_fmaf4` / `@qwen_tts_fmaf8`), so upstream `hrx-loom 0.3.1.dev0` (`ca2bea57`) compiles the full package directly.
 - **Unified verification (Strix Halo, `hrx-loom 0.3.1.dev0`):** `25/25` Loom unit tests pass on both `x86:avx2` (`task`) and `amdgpu:gfx11-generic` (`amdgpu://0`); `1,203/1,203` compile reports pass across `x86:avx512`, `x86:avx2`, `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`, and `amdgpu:gfx90a` (including `m0`/`m1` control roots and 19 command links).
-- **`main` on 1 January 2027**, same SDK: 38 of 38 unit cases pass on the CPU (`x86:avx2`), and 522 of 522 compile reports for `x86:avx2` and `amdgpu:gfx11-generic`. On the GPU the 35 cases of `kernels_test.loom` and `q8_test.loom` pass. `q4_test.loom` has not run there since `969efbf`.
+- **`main` on 1 January 2027**, same SDK: 41 of 41 unit cases pass on both the CPU (`x86:avx2`) and the GPU (`amdgpu:gfx11-generic`, `amdgpu://0`), including `test/loom/test_q4_c16_p4.cxx` / `q4_c16_p4_test.loom` and `q4_test.loom`; 734 of 734 compile and lint reports pass for `x86:avx2` and `amdgpu:gfx11-generic` (all 4 `commands*.cxx` variants, `speech_prepare_v2` for `weight_quant=0..4`, and `loom-lint` on all 5 `weights*.loom` policies). Offline `loom-fetch --no-lock --origin=...`, `loom-import-cxx`, and `loom-link` pass for `custom`, `base-q8`, `base-q4`, `base-q4-c16`, and `base-q4-c16-p4` (with `tokenizers.text.origin` referencing `@tokenizer/tokenizer.json`). Live `loom-serve` (`amdgpu://0?maximum_queue_count=1&completion_spin_ns=1000000`) after `969efbf`: `custom` passes `test/smoke_tts.py` (ryan 2.64 s, peak 17793; vivian-zh 2.08 s, peak 16249; bit-identical same-seed PCM); `base-q4` and `base-q4-c16` both produce healthy matching output in greedy mode (78720 frames / 3.28 s, peak 13899, mean 7.875 vs 7.878) and `seed=0` (61440 frames / 2.56 s, peak 15921); `base-q4-c16-p4` fails `test/smoke_tts.py` in greedy mode (`seed=18446744073709551615` hits 983040 frames / 40.96 s, peak 2, mean 0.297 — silent/EOS-missing loop) while `seed=0` produces 59520 frames / 2.48 s, peak 17892.
 
 ## Status and known limits
 

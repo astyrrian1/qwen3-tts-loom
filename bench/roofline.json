@@ -6,7 +6,7 @@
  "measured": {"commit": "969efbf", "profile": "trial t11, preset custom, text `long`, seed 0: the rows are medians of three runs, the groups come from one profile", "date": "2027-01-01"},
  "metrics": [
   {"metric": "frame_ms", "step": "80 ms of audio in the middle of the text `long` (position 226)",
-   "measured_ms": 28.437, "floor_ms": 24.346, "budget_ms": 27.051, "over_budget_ms": 1.386, "without_floor_ms": 0.234, "roof": 41.08, "target": 36.97,
+   "measured_ms": 28.437, "floor_ms": 24.346, "budget_ms": 27.051, "over_budget_ms": 1.386, "without_floor_ms": 0.234, "roof": 41.08, "ceiling": 41.08, "target": 36.97, "stretch": 41.08,
    "buckets": {
     "attention": {"measured_ms": 1.3, "floor_ms": 0.124, "budget_ms": 0.138, "over_budget_ms": 1.162, "bound": "bandwidth", "bytes": 28356608, "flops": 57638912, "flops_rate": "f32", "basis": "Keys and values of the talker at position 226 and of the predictor. Not in the limit: 103 launches that wait for each other. An empty launch takes 1.35 us, so 0.14 ms, and one kernel for a whole layer would save most of them."},
     "codec transformer": {"measured_ms": 0.329, "floor_ms": 0.059, "budget_ms": 0.066, "over_budget_ms": 0.263, "bound": "compute", "bytes": 8060928, "flops": 362422272, "flops_rate": "f32", "basis": "F32 weights read once per call of 16 frames. Operations only for the tokens that the new samples look back to, and for 72 old frames in the transformer, which the same PCM needs."},
@@ -30,7 +30,7 @@
     "outside the kernels": {"measured_ms": 0.234, "floor_ms": null, "basis": "Waits between launches and the host: the row minus all kernels. Not measured by itself. The row comes from a run without a profile, the kernels from one with it."}
    }},
   {"metric": "ttfa_ms", "step": "from the request to the first block of 2 frames, text `long` with 84 tokens",
-   "measured_ms": 135.173, "floor_ms": 61.126, "budget_ms": 67.917, "over_budget_ms": 67.256, "roof": 16.36, "target": 14.72,
+   "measured_ms": 135.173, "floor_ms": 61.126, "budget_ms": 67.917, "over_budget_ms": 67.256, "roof": 16.36, "ceiling": 16.36, "target": 14.72, "stretch": 16.36,
    "buckets": {
     "prefill gate and up": {"measured_ms": 36.846, "floor_ms": 6.181, "budget_ms": 6.868, "over_budget_ms": 29.978, "bound": "bandwidth", "bytes": 1409286144, "flops": 118380036096, "basis": "BF16 weights read once for all 84 tokens, products on the matrix unit. The program takes 64 tokens at a time and reads them twice."},
     "prefill q, k, v and o": {"measured_ms": 18.491, "floor_ms": 3.091, "budget_ms": 3.434, "over_budget_ms": 15.057, "bound": "bandwidth", "bytes": 704643072, "flops": 59190018048, "basis": "As gate and up."},
@@ -42,6 +42,7 @@
  ],
  "notes": [
   "Only the preset custom (1.7B, BF16) is counted and measured. The other presets have no table.",
+  "roof, ceiling, target, and stretch are in units per second (1000 / ms) for loom-roofline progress.py, with ceiling and stretch set to roof per decisions.md section 1.",
   "start_ms, the earliest start at which playback never waits for a block, equals ttfa_ms in all three texts. rtf follows from the two rows.",
   "With a first block of one frame, the least that can be heard, the limit of ttfa_ms would be 25.2 ms.",
   "The limits of the codec groups rest on the F32 rate. The unit may do more, so they may be too high.",

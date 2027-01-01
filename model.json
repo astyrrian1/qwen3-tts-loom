@@ -55,7 +55,6 @@
             "program/service/speech/service.h",
             "program/model/model.h",
             "program/model/weights.loom",
-            "program/model/weights_q4.loom",
             "program/model/weights_q8.loom"
           ]
         },
@@ -85,11 +84,11 @@
             "program/model/prefill.cxx",
             "program/model/codec.cxx",
             "program/model/linear.cxx",
-            "program/model/q8.cxx",
             "program/model/model_math.h",
             "program/model/model.h",
             "program/model/base.cxx",
-            "program/model/commands_06b.cxx"
+            "program/model/commands_06b.cxx",
+            "program/model/q8.cxx"
           ]
         }
       ]
@@ -132,13 +131,12 @@
             "program/model/talker.cxx",
             "program/model/prefill.cxx",
             "program/model/linear.cxx",
-            "program/model/q8.cxx",
             "program/model/model_math.h",
             "program/model/model.h",
             "program/model/base.cxx",
-            "program/model/commands_06b.cxx",
             "program/model/q4.cxx",
-            "program/model/codec.cxx"
+            "program/model/codec.cxx",
+            "program/model/q8.cxx"
           ]
         }
       ]
@@ -181,14 +179,13 @@
             "program/model/talker.cxx",
             "program/model/prefill.cxx",
             "program/model/linear.cxx",
-            "program/model/q8.cxx",
             "program/model/model_math.h",
             "program/model/model.h",
             "program/model/base.cxx",
-            "program/model/commands_06b.cxx",
             "program/model/q4.cxx",
             "program/model/codec.cxx",
-            "program/model/commands_q4.cxx"
+            "program/model/commands_q4.cxx",
+            "program/model/q8.cxx"
           ]
         }
       ]
@@ -203,7 +200,6 @@
             "program/service/speech/service.h",
             "program/model/model.h",
             "program/model/weights.loom",
-            "program/model/weights_q4_c16.loom",
             "program/model/weights_q4_c16_p4.loom"
           ]
         },
@@ -232,14 +228,13 @@
             "program/model/talker.cxx",
             "program/model/prefill.cxx",
             "program/model/linear.cxx",
-            "program/model/q8.cxx",
             "program/model/model_math.h",
             "program/model/model.h",
             "program/model/base.cxx",
-            "program/model/commands_06b.cxx",
             "program/model/q4.cxx",
             "program/model/codec.cxx",
-            "program/model/commands_q4.cxx"
+            "program/model/commands_q4.cxx",
+            "program/model/q8.cxx"
           ]
         }
       ]
@@ -292,12 +287,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },
@@ -402,12 +392,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },
@@ -458,12 +443,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },
@@ -508,12 +488,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },
@@ -618,12 +593,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },
@@ -669,12 +639,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },
@@ -720,12 +685,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },
@@ -831,12 +791,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },
@@ -942,12 +897,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },
@@ -993,12 +943,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },
@@ -1044,12 +989,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },
@@ -1155,12 +1095,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },
@@ -1206,12 +1141,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },

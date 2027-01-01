@@ -27,9 +27,12 @@ The paths under `/archive` are those of the workstation of 2026-12-25. Elsewhere
 same files from Hugging Face at these revisions.
 
 All six archive directories were verified to have zero writable files; records
-for all six are in `/archive/manifests/assets.jsonl`, with per-file checksums in
-`/archive/manifests/checksums/`. Provenance is also recorded in the workspace
-`docs/setup.md` and `workspace.toml`.
+for all six were kept in `/archive/manifests/assets.jsonl` with per-file
+checksums in `/archive/manifests/checksums/` on the original 2026-12-25
+workstation. In this standalone repository, checkpoint revisions and provenance
+are recorded in [`model.json`](../model.json), [`NOTICE`](../NOTICE), and
+[`README.md`](../README.md) (there is no `docs/setup.md` or `workspace.toml`
+here).
 
 - **Tokenizer asset:** `tokenizer.json` is sourced from the publisher's
   converted sibling `Qwen/Qwen3-ASR-1.7B-hf` @
@@ -872,7 +875,7 @@ portability:
 Commit `c8ba863` brought Strix Halo Passes 1–8 and `custom-0.6b` (`perf/pass5-qwen3-tts`, now the tag `archive/perf/pass5-qwen3-tts`) onto `main` (`230ba20`). It kept:
 
 - **Upstream `hrx-loom 0.3.1.dev0` (`ca2bea57`) compatibility:** `program/model/vector_math.loom` defines `@qwen_tts_fmaf4` and `@qwen_tts_fmaf8` (wrapping `vector.fmaf`), and all 259 `loom::vector::fmaf(` calls in `program/model/{codec,linear,talker}.cxx` use `vector_fmaf(`. `model.json`, `test/run_compile_reports.py`, `test/run_loom_unit.py`, and `test/run_loom_bench.py` link/merge `program/model/vector_math.loom`.
-- **Guarded device & benchmark tooling:** `test/device_guard.py`, `test/device_smoke.py`, `test/device_baseline.py`, `test/device_profile.py`, `test/judge_pair.py`, `tools/compare_gpu_objects.py`, `tools/count_12bit_rows.py`, `docs/reuse.md`, and `pcm_sha256` in `test/bench_tts.py`.
+- **Benchmark & inspection tooling:** `tools/compare_gpu_objects.py`, `tools/count_12bit_rows.py`, `docs/reuse.md`, and `pcm_sha256` in `test/bench_tts.py`.
 - **Verification:** `25/25` unit tests pass on both `x86:avx2` (`task`) and `amdgpu:gfx11-generic` (`amdgpu://0`); `1,203/1,203` compile reports pass across `x86:avx512`, `x86:avx2`, `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`, and `amdgpu:gfx90a` (195 kernel roots × 6 targets + 14 control roots + 19 command links).
 
 ## Packages that could not start (`5574533` to `26d6384`)

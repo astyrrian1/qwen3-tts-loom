@@ -1,13 +1,18 @@
 // Copyright 2026 stellarmuppet
 // SPDX-License-Identifier: Apache-2.0
 //
-// Opt-in load-time weight policy (tts.weight_quant == 2): Talker 1.7B Q4_1-32, Predictor/codec_head Q8-32.
+// Opt-in load-time weight policy (tts.weight_quant == 2): Talker 1.7B Q4_1-32,
+// Code Predictor 5L / codec_head / 0.6B Talker Q8-32.
 //   1. Performs the same 19 F32 codec conv transposes as weights.loom.
-//   2. Quantizes the 248 (1.7B) or 247 (0.6B) Talker + Code Predictor linear BF16 matrices into
-//      planar Q8-32 ([Rows, Cols] i8 codes + [Rows, Cols/32] f16 scales =
-//      1.0625 B/weight, exact 34/32 ratio = 53.125% of BF16 bytes).
-//   3. Leaves embeddings, norms, biases, speaker encoder, text_projection,
-//      and all F32 speech-tokenizer weights untouched (returning 0).
+//   2. On 1.7B, quantizes the 196 Talker 28L linear BF16 matrices into planar
+//      Q4_1-32 ([Rows, Cols/2] packed u4 + [Rows, Cols/32] (scale, min) f16 =
+//      0.625 B/weight, exact 20/32 ratio = 31.25% of BF16 bytes).
+//   3. Quantizes the 52 remaining 1.7B linear matrices (Code Predictor 5L,
+//      code_predictor.lm_head.*, small_to_mtp_projection, talker.codec_head)
+//      — or all 247 linear matrices on 0.6B — into planar Q8-32 ([Rows, Cols]
+//      i8 codes + [Rows, Cols/32] f16 scales = 1.0625 B/weight).
+//   4. Leaves embeddings, norms, biases, speaker encoder, text_projection,
+//      and all other F32 speech-tokenizer weights untouched (returning 0).
 
 func.decl import("weights") @parameter(%source: i32, %key: buffer, %key_offset: i64, %key_length: i64) -> (buffer, i64)
 
@@ -147,7 +152,7 @@ func.def @prepare_q8_linear(%key: buffer) -> (i64) {
   %sfx_d = buffer.constant utf8(".mlp.down_proj.weight") : buffer
   %sfx_w = buffer.constant utf8(".weight") : buffer
 
-  // 1. Talker Q/O: 1.7B [2048, 2048] (8388608 -> 4456448) or 0.6B [2048, 1024]/[1024, 2048] (4194304 -> 2228224)
+  // 1. Talker Q/O: 1.7B Q4_1-32 [2048, 2048] (8388608 -> 2621440) or 0.6B Q8-32 (4194304 -> 2228224)
   %mt_q = func.call @has_affixes(%key, %pfx_t, %sfx_q) : (buffer, buffer, buffer) -> (i1)
   %mt_o = func.call @has_affixes(%key, %pfx_t, %sfx_o) : (buffer, buffer, buffer) -> (i1)
   %mt_qo = scalar.ori %mt_q, %mt_o : i1
@@ -161,7 +166,7 @@ func.def @prepare_q8_linear(%key: buffer) -> (i64) {
     %o = func.call @stage_q8_pack_either(%key, %root_a, %in_a, %out_a, %root_b, %in_b, %out_b) : (buffer, buffer, i64, i64, buffer, i64, i64) -> (i64)
     scf.yield %o : i64
   } else {
-    // 2. Talker K/V: 1.7B [1024, 2048] (4194304 -> 2228224) or 0.6B [1024, 1024] (2097152 -> 1114112)
+    // 2. Talker K/V: 1.7B Q4_1-32 [1024, 2048] (4194304 -> 1310720) or 0.6B Q8-32 [1024, 1024] (2097152 -> 1114112)
     %mt_k = func.call @has_affixes(%key, %pfx_t, %sfx_k) : (buffer, buffer, buffer) -> (i1)
     %mt_v = func.call @has_affixes(%key, %pfx_t, %sfx_v) : (buffer, buffer, buffer) -> (i1)
     %mt_kv = scalar.ori %mt_k, %mt_v : i1
@@ -191,7 +196,7 @@ func.def @prepare_q8_linear(%key: buffer) -> (i64) {
         %o = func.call @stage_q8_pack(%key, %root, %inb, %outb) : (buffer, buffer, i64, i64) -> (i64)
         scf.yield %o : i64
       } else {
-        // 4. Talker MLP gate/up/down: 1.7B 12582912 elems (25165824 -> 13369344) or 0.6B 3145728 elems (6291456 -> 3342336)
+        // 4. Talker MLP gate/up/down: 1.7B Q4_1-32 12582912 elems (25165824 -> 7864320) or 0.6B Q8-32 3145728 elems (6291456 -> 3342336)
         %mt_g = func.call @has_affixes(%key, %pfx_t, %sfx_g) : (buffer, buffer, buffer) -> (i1)
         %mt_u = func.call @has_affixes(%key, %pfx_t, %sfx_u) : (buffer, buffer, buffer) -> (i1)
         %mt_d = func.call @has_affixes(%key, %pfx_t, %sfx_d) : (buffer, buffer, buffer) -> (i1)

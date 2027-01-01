@@ -4,13 +4,9 @@
 Usage:
     python3 test/run_loom_unit.py --device=amdgpu://1
     python3 test/run_loom_unit.py --device=task
-
-On a machine with one GPU, --anchor runs the checks under the device guard. It
-needs the harness GPU lock.
 """
 
 import argparse
-from contextlib import nullcontext
 import json
 import os
 import pathlib
@@ -18,8 +14,6 @@ import shutil
 import subprocess
 import sys
 import time
-
-from device_guard import DeviceGuard, journal_cursor, running
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -36,18 +30,23 @@ LIBRARIES = {
         "test/loom/test_q4.cxx",
         "program/model/vector_math.loom",
     ],
+    "q4_c16_p4": [
+        "test/loom/test_q4_c16_p4.cxx",
+        "program/model/vector_math.loom",
+    ],
 }
 
-TESTS = [("kernels_test.loom", "kernels"), ("q8_test.loom", "q8"), ("q4_test.loom", "q4")]
+TESTS = [
+    ("kernels_test.loom", "kernels"),
+    ("q8_test.loom", "q8"),
+    ("q4_test.loom", "q4"),
+    ("q4_c16_p4_test.loom", "q4_c16_p4"),
+]
 
 
 def run(command, cwd, timeout=1800):
-    # If the guard interrupts the run, running() lets a program end its GPU work.
-    with running(command, cwd=cwd, text=True, stdout=subprocess.PIPE,
-                 stderr=subprocess.PIPE) as process:
-        stdout, stderr = process.communicate(timeout=timeout)
-    return subprocess.CompletedProcess(command, process.returncode, stdout,
-                                       stderr)
+    return subprocess.run(command, cwd=cwd, text=True, capture_output=True,
+                          timeout=timeout)
 
 
 def main():
@@ -58,12 +57,7 @@ def main():
     parser.add_argument("--out", default="scratch/loom-test")
     parser.add_argument("--delay", type=float, default=1.0)
     parser.add_argument("--only", action="append", default=[])
-    parser.add_argument("--anchor", type=pathlib.Path,
-                        help="file with the last reviewed kernel record")
     args = parser.parse_args()
-    if args.anchor and not (args.device == "task"
-                            or os.environ.get("LOOM_GPU_LOCK_HELD")):
-        parser.error("--anchor on a GPU needs the harness GPU lock")
 
     explicit = args.loom_bin_dir or os.environ.get("LOOM_BIN_DIR", "")
     bin_dir = pathlib.Path(explicit) if explicit else None
@@ -129,14 +123,7 @@ def main():
             raise SystemExit(f"failed to link {name} for {target}")
         libs[name] = output
 
-    report = {"device": args.device}
-    guard = nullcontext()
-    if args.anchor:
-        guard = DeviceGuard(report, journal_cursor(args.anchor), args.anchor)
-    with guard:
-        failed = run_tests(args, selected, libs, loom_test, target)
-    if args.anchor:
-        print(json.dumps(report["guard"]))
+    failed = run_tests(args, selected, libs, loom_test, target)
     if failed:
         raise SystemExit(f"{failed} test file(s) failed")
     print(f"all Loom unit checks passed [{target} {args.device}]")
