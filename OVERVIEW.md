@@ -9,7 +9,7 @@ without a PyTorch/ROCm runtime stack.
 - **Targets:** `amdgpu:gfx11-generic` (tested on Radeon PRO W7900 and Strix Halo `gfx1151`) and `x86:avx2` (`--device=task`, reference-speed CPU path).
 - **Architecture:** Talker transformer (`28` layers, BF16), 5-layer code predictor (BF16), 12 Hz speech-tokenizer codec decoder (F32, 16 codebooks, 1920 samples / 80 ms per frame), and optional ECAPA-TDNN speaker encoder (BF16) for Base x-vector voice cloning.
 - **SDK requirement:** `hrx-loom 0.3.1.dev0` built from [ROCm/hrx-system](https://github.com/ROCm/hrx-system) commit `ca2bea57` (CI artifact `17401667310`; PyPI 0.3.0 is too old for this package). See [`README.md`](README.md) for installation details.
-- **Lock status:** `model.json.lock` is **not yet pinned** in this repository. All origins are pinned by Hugging Face commit revision in [`model.json`](model.json), and `loom-fetch` currently requires `--no-lock`.
+- **Lock status:** Pinned in [`model.json.lock`](model.json.lock) (schema version 2, scope `assets`, 6 Hugging Face origins, 25 files across all 13 presets). `loom-fetch` verifies digests automatically without `--no-lock`.
 
 ## Upstream Checkpoints
 
@@ -60,10 +60,10 @@ These presets convert the same pinned checkpoints at load time. Output audio dif
 
 ```sh
 export LOOM_BIN_DIR=~/loom/.venv/bin
-"$LOOM_BIN_DIR/loom-fetch" model.json --preset=custom --output=./installed --no-lock
+"$LOOM_BIN_DIR/loom-fetch" model.json --preset=custom --output=./installed
 ```
 
-Use `--origin=checkpoint_custom=/path/to/local/checkpoint` (or the matching origin key above) to reuse a local snapshot. Materialize each preset into its own directory; `model.json.lock` is not yet pinned, so pass `--no-lock`.
+Use `--origin=checkpoint_custom=/path/to/local/checkpoint` (or the matching origin key above) to reuse a local snapshot. Materialize each preset into its own directory; [`model.json.lock`](model.json.lock) pins all asset digests automatically.
 
 ### 2. Start `loom-serve`
 
@@ -110,8 +110,7 @@ Supports up to 16 voices total (including the built-in `reference` fixture) and 
 
 ## Known Limits
 
-- **`base-q4-c16-p4` greedy-mode silent loop:** On Strix Halo (`gfx1151`), `base-q4-c16-p4` fails `test/smoke_tts.py` under greedy mode (`seed=18446744073709551615`), running to `983,040` PCM frames (`40.96 s`, i.e., `512` codec frames) with peak amplitude `2` and mean `0.297` (silent / missing-EOS loop). With `seed=0`, it produces healthy output (`59,520` PCM frames / `2.48 s`, peak `17,892`). Both `base-q4` and `base-q4-c16` pass greedy and `seed=0` smoke checks with matching output.
-- **Unpinned lockfile:** `model.json.lock` is not yet generated; `loom-fetch` requires `--no-lock`.
+- **`base-q4-c16-p4` greedy-mode silent loop (Correctness stop reason — inherent Q4_1-32 predictor sensitivity):** On Strix Halo (`gfx1151`), `base-q4-c16-p4` fails `test/smoke_tts.py` under greedy mode (`seed=18446744073709551615`), running to `983,040` PCM frames (`40.96 s`, i.e., `512` codec frames) with peak amplitude `2` and mean `0.297` (silent / missing-EOS loop). With `seed=0`, it produces healthy output (`59,520` PCM frames / `2.48 s`, peak `17,892`). Both `base-q4` and `base-q4-c16` pass greedy and `seed=0` smoke checks with matching output. Static audit of `commands_q4_c16_p4.cxx`, `weights_q4_c16_p4.loom`, and the 8 `TTS_PRED_Q4` kernels in `q4.cxx` vs `q8.cxx` found no code, grid, offset, alignment, or packer bug (all 35 real Base 1.7B predictor tensors quantize cleanly with `rel=0.0784–0.0825`, zero NaN/zero/subnormal/negative FP16 scales; 41/41 CPU unit tests pass). A pure PyTorch CPU simulation on the real `Qwen3-TTS-12Hz-1.7B-Base` weights (`"Yeah, sure, that'll definitely work."`, greedy argmax, deterministic proxy speaker vector rather than ECAPA-TDNN `reference.wav`) reproduced the loop independently of `q4.cxx`: on Frame 0 teacher-forced predictor logits vs BF16, `pred_q8` achieves `top1=15/15`, `mean_cos=1.0000`, `mean_rmse=0.108`, whereas `pred_q4` drops to `top1=13/15`, `mean_cos=0.9908`, `mean_rmse=1.480` (`max_rmse=2.402`, ~14× higher RMSE than Q8-32, exceeding early codebook top-2 margins as small as `0.05`). Autoregressively, `pred_q8` matches `pred_bf16` 16/16 on Frame 0 and hits EOS at 5 frames, while `pred_q4`, `pred_attn_q4`, and `pred_mlp_q4` all fail to hit EOS within 45 frames (`pred_q4` enters repeating `c0` cycles). Use `base-q4-c16` (Q8-32 predictor) for reliable greedy and sampled generation; `test/smoke_tts.py` is intentionally not weakened.
 - **Base `x_vector_only_mode`:** Speech ABI 2 voice uploads carry audio only (no reference transcript), so Base presets do not implement transcript-conditioned ICL cloning.
 - **Non-24 kHz upload resampling:** 24 kHz mono WAVs are bit-preserved; other sample rates/channel counts use host channel averaging and linear interpolation.
 - **Validation gaps:** Full oracle/ASR/listening validation in [`docs/porting-notes.md`](docs/porting-notes.md) covers the 1.7B BF16/F32 family (`custom`, `voicedesign`, `base`). `base-0.6b` and quality/latency sweeps for the opt-in `q8`/`q4` presets are not yet recorded.
