@@ -158,7 +158,7 @@ def prepare(out, skills, steps=STEPS):
     text, files = peak.bench("bf16_rand")
     (out / "data").mkdir(exist_ok=True)
     for path, pattern, kind, size in files:
-        np.save(out / path, peak.data(pattern, size, kind, random))
+        np.save(out / path, peak.data(pattern, size, kind, random).view(np.int16))  # Same bits. The case declares i16.
     (out / "wmma.loom").write_text(text)
     series["wmma"] = ("k_peak", "peak_bm", GROUPS * peak.NW * peak.ITER * 16 * 2 * 16**3, "FLOP/s")
     text = (kbench / "bw/bw_read.loom").read_text()
