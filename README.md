@@ -90,20 +90,21 @@ tools/                           checkpoint checks and the count behind bench/ro
 
 ## Requirements
 
-- **Loom tools:** `hrx-loom 0.3.1.dev0`, the wheel that the CI of
-  [ROCm/hrx-system](https://github.com/ROCm/hrx-system) built from commit
-  `ca2bea57`, artifact `17401667310`. The download needs a GitHub login, and
-  **GitHub deletes it on 4 January 2027 at 02:29 UTC**. Release 0.3.0 on PyPI
-  is too old for this package. This installs the wheel into `~/loom/.venv`. It
-  needs Python 3.12 or later, `git`, `unzip` and a logged-in `gh`:
+- **Loom tools:** `hrx-loom 0.3.1.dev0`, built from source from
+  [ROCm/hrx-system](https://github.com/ROCm/hrx-system) commit `ca2bea57`
+  (release `0.3.0` on PyPI is too old for this package; a published
+  `hrx-loom >= 0.3.1` wheel can be used once released). This builds the wheel
+  with the C++ importer enabled and installs it into `~/loom/.venv`:
 
   ```sh
-  git clone --depth 1 https://github.com/loom-fun/loom-skills
-  loom-skills/skills/loom-setup/scripts/install_loom.sh ~/loom ci:17401667310
+  git clone https://github.com/ROCm/hrx-system
+  cd hrx-system
+  git checkout ca2bea57
+  bazelisk build --config=loom-sdk --config=loom-importer-cxx --config=opt //loom/packaging/python:wheel
+  python3 -m venv ~/loom/.venv
+  ~/loom/.venv/bin/pip install 'bazel-bin/loom/packaging/python/hrx_loom-*.whl[hf]'
   ```
 
-  SHA-256 of the wheel:
-  `841af1f3fab822ddfdb3573507b1dbc7b6e5b66927353634dfdbead1178e567c`.
   The W7900 numbers below come from an older build, `stellarmuppet/hrx-system`
   `main` @ `ad1e21cf40`.
 - **Weights:** the checkpoints above, at their pinned revisions, and
