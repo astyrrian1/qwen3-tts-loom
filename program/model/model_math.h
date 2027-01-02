@@ -30,6 +30,13 @@ using BFloat16 = std::bfloat16_t __attribute__((ext_vector_type(16)));
 
 constexpr loom::amdgpu::target qwen_tts_gfx11_target{.kind = "gfx11-generic"};
 
+// Orders workgroup memory between the lanes of a workgroup.
+[[loom::inline]] void lds_wg_barrier() {
+  loom::kernel::barrier<loom::memory_space::workgroup,
+                        loom::atomic::scope::workgroup,
+                        loom::atomic::ordering::acq_rel>();
+}
+
 // Command kernels use the fixed 1024-workgroup grid-stride launch shape from
 // the validated Qwen3-ASR package.
 #define QWEN_TTS_LAUNCH_1024() \

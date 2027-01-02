@@ -154,4 +154,4 @@ jobs:
 
       - name: Run CPU unit tests
         run: |
-          HOME=$(mktemp -d) PYTHONPATH=test python3 -m unittest test_card_files
+          HOME=$(mktemp -d) PYTHONPATH=test python3 -m unittest test_card_files test_weights_policy
