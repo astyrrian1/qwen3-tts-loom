@@ -46,10 +46,11 @@ stack in the middle.
 - **Presets with smaller weights (opt-in):** `custom-q8`, `base-q8`,
   `custom-0.6b-q8`, `base-0.6b-q8` (talker and code predictor in 8 bits),
   `custom-q4`, `base-q4` (talker in 4, predictor in 8 bits), `base-q4-c16` (also the codec's
-  convolutions in FP16) and `base-q4-c16-p4` (also the predictor in 4 bits).
+  convolutions in FP16) and `base-q4-c16-p4` (experimental: also the predictor in 4 bits;
+  requires sampling — greedy mode hits a 512-frame silent EOS-missing loop).
   The server converts the same checkpoints when it loads them. Their audio is
-  not that of the BF16 presets. Neither their speed nor their quality is
-  recorded here.
+  not that of the BF16 presets; `base-q4` and `base-q4-c16` pass greedy and `seed=0`
+  smoke checks on Strix Halo, while ASR/quality and latency sweeps are not yet recorded.
 - **Output / service:** 24 kHz mono signed PCM16 through speech ABI 2,
   streaming blocks of 2, 4, 8 and then 16 frames (0.16, 0.32, 0.64, 1.28 s;
   `tts.decode_first_frames` sets the first),
@@ -133,7 +134,6 @@ export LOOM_BIN_DIR=~/loom/.venv/bin
 `model.json.lock` (schema v2, scope `assets`, 6 origins, 25 files) pins every
 checkpoint and asset digest across all 13 presets. If you have the checkpoint
 already, add
-every checkpoint by its commit. If you have the checkpoint already, add
 `--origin=checkpoint_custom=/path/to/Qwen3-TTS-12Hz-1.7B-CustomVoice`. The
 folder holds a copy of `program/`, so fetch again after you change a kernel.
 
@@ -288,7 +288,9 @@ loom-serve --device=amdgpu://1 --pool_backing=elastic --memory_bytes=10gib \
 at concurrency 1. `cold` is the first request on a fresh model (includes
 weight activation); `warm` is measured over 5 repeats on short/medium (1
 repeat on long). TTFA is client wall time from request start to the first
-audio chunk (8 tokenizer frames = 0.64 s of audio); subsequent chunks are 16
+audio chunk (8 tokenizer frames = 0.64 s of audio in this historical W7900
+baseline and upstream `model.h`, vs `kDecodeFirstFrames = 2` / 0.16 s on `main`
+since `ded6450` — so TTFA is not directly comparable across `8` vs `2`); subsequent chunks are 16
 frames = 1.28 s. RTF = total wall time / output audio duration. Inputs are the
 fixed lines in `test/bench_tts.py` (short: 11-word dry sarcastic quip, Ryan;
 medium: 21-word playful banter, Serena; long: 42-word dry conversational
@@ -334,7 +336,7 @@ Normalized HAL GPU dispatch time (`--device_profiling_mode=dispatch-events --pri
 **Memory, startup, and portability notes:**
 - Load-time packing (`program/model/weights.loom`) transforms 19 F32 speech-tokenizer conv tensors in **11.1 ms** once at startup with exact byte-length `@require` checks and **zero extra resident VRAM** (`2,267,832,320` B committed for `custom-0.6b`).
 - Verification: 22/22 Loom unit tests pass on both `amdgpu:gfx11-generic` (`--sanitizer=access`) and `x86:avx2` (`task`) plus 4/4 `test/test_weights_policy.py` checks; `smoke_tts.py` and `tts_boundary.py` pass for `custom-0.6b`; local CTC ASR round-trip check produces 0.0% WER on both greedy and seeded (`seed=42`) `short` clips (Pass 3 vs Pass 2 PCM: max 1 LSB diff, 92.6–96.1 dB SNR).
-- Compile matrix (`test/run_compile_reports.py`): **898/898** clean reports with zero warnings/errors across `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`, `amdgpu:gfx90a`, and `x86:avx2` (`gfx12-generic`, `gfx942`, and `gfx90a` are compile-verified only; runtime latency/RTF numbers above are specific to `gfx1151`).
+- Compile matrix (`test/run_compile_reports.py`, pre-`c8ba863` `custom-0.6b` tree): **898/898** clean reports with zero warnings/errors across `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`, `amdgpu:gfx90a`, and `x86:avx2` (`gfx12-generic`, `gfx942`, and `gfx90a` are compile-verified only; runtime latency/RTF numbers above are specific to `gfx1151`).
 
 ### Strix Halo (`gfx1151`) `custom` (1.7B, BF16)
 
@@ -348,30 +350,30 @@ Normalized HAL GPU dispatch time (`--device_profiling_mode=dispatch-events --pri
 
 Median of three runs with seed 0, one request at a time, measured on 1 January 2027 (UTC) with the program of `969efbf` and `hrx-loom 0.3.1.dev0` on the machine above. The version before it, `d0efcfc`, ran in turn. The memory pool peaked at 4.62 GiB. In a second session about 25 minutes later the same program was about 1 % slower: 28.4 to 28.8 ms per frame, and 116 to 139 ms to the first audio. So only runs that take turns can be compared.
 
-Five changes led here. Each was timed against the version before it, and each left the PCM of seven texts unchanged:
+Seven changes led here (five pre-R1 plus Round 1 `var_a` and Round 3). Each was timed against the version before it, and each left the PCM of the tested texts unchanged (7 texts for pre-R1; `short`/`medium`/`long` × 3 pairs for R1/R3):
 
-| Change | Measured | Before → after (ms) | Change (95 % interval) |
+| Change | Measured | Before → after (ms) | Change (interval / `n=3` range) |
 | --- | --- | ---: | ---: |
-| One-token attention loads eight KV rows at once | Time per frame | 31.81 → 31.40 | -1.37 % (-1.73 to -1.01) |
-| Sampler finds the top 50 scores by counting | Time per frame | 30.91 → 30.50 | -1.34 % (-1.79 to -0.90) |
-| Four one-token projections read one weight row per wave (`849f876`) | Time per frame | 30.94 → 29.41 | -4.8 % (-5.8 to -3.8) |
-| Prefill products with more than 32 tokens read their weights through workgroup memory (`8024d1f`) | First audio of `long` | 180.5 → 138.0 | All three texts: -10.8 % (-12.5 to -9.1) |
-| The codec's late layers skip context rows whose output is thrown away (`969efbf`) | Time per frame | 28.99 → 28.38 | -2.15 % (-2.43 to -1.88) |
-| Prefill products from 65 tokens on use L2/MALL weight-sharing wave order (`var_a`, R1) | First audio of `long` (84 tok) | 133.9 → 122.0 | -7.53 % (-8.84 to -4.13), 3 pairs |
-| Round 3: streamed K=64 + single-pass M=96 prefill + 16-WG inline-CW 1-expf attention (default) | First audio (`short` / `medium` / `long`) | 111.7→110.0 / 115.0→112.2 / 123.3→119.1 | -1.67 % / -2.39 % / -2.56 % (all CI95 < 0 %), 3 pairs vs `var_a` |
+| One-token attention loads eight KV rows at once | Time per frame | 31.81 → 31.40 | -1.37 % (-1.73 to -1.01, 95 % CI) |
+| Sampler finds the top 50 scores by counting | Time per frame | 30.91 → 30.50 | -1.34 % (-1.79 to -0.90, 95 % CI) |
+| Four one-token projections read one weight row per wave (`849f876`) | Time per frame | 30.94 → 29.41 | -4.8 % (-5.8 to -3.8, 95 % CI) |
+| Prefill products with more than 32 tokens read their weights through workgroup memory (`8024d1f`) | First audio of `long` | 180.5 → 138.0 | All three texts: -10.8 % (-12.5 to -9.1, 95 % CI) |
+| The codec's late layers skip context rows whose output is thrown away (`969efbf`) | Time per frame | 28.99 → 28.38 | -2.15 % (-2.43 to -1.88, 95 % CI) |
+| Prefill products from 65 tokens on use L2/MALL weight-sharing wave order (`var_a`, R1) | First audio of `long` (84 tok) | 133.9 → 122.0 | -7.53 % median (`n=3` `[min, max]`: -8.84 to -4.13; Student-`t` 95 % CI: -12.87 to -0.80 %) |
+| Round 3: streamed K=64 + single-pass M=96 prefill + 16-WG inline-CW 1-expf attention (default, **bundled**) | First audio (`short` / `medium` / `long`) | 111.7→110.0 / 115.0→112.2 / 123.3→119.1 | -1.67 % / -2.39 % / -2.56 % medians (`long` Student-`t` 95 % CI: **-8.92 to +1.83 %, crosses 0 %**), 3 pairs vs `var_a` |
 
-**Prefill & attention promotions (Strix Halo `gfx1151`, 3 interleaved `A-B-B-A` pairs, `pcm_bit_exact=true` across all 3 shapes and pairs, `42/42` GPU unit, `4/4` smoke):** Round 3 is promoted as default (`QWEN_TTS_PREFILL_VARIANT=2` in `program/model/linear.cxx`, `QWEN_TTS_ATTN_VARIANT=1` in `program/model/talker.cxx`). Clean rollback wrappers remain available for R1 `var_a` (`program/model/commands_r1_baseline.cxx`: `PREFILL_VARIANT=1`, `ATTN_VARIANT=0`) and pre-R1 (`program/model/commands_prefill_base.cxx`: `PREFILL_VARIANT=0`, `ATTN_VARIANT=0`).
+**Prefill & attention promotions (Strix Halo `gfx1151`, 3 interleaved `A-B-B-A` pairs, `pcm_bit_exact=true` across all 3 shapes and pairs, `42/42` GPU unit, `4/4` smoke):** Round 3 is promoted as default (`QWEN_TTS_PREFILL_VARIANT=2` in `program/model/linear.cxx`, `QWEN_TTS_ATTN_VARIANT=1` in `program/model/talker.cxx`). **Caveat:** Round 3 bundles `PREFILL_VARIANT=2` and `ATTN_VARIANT=1` (not yet isolated), and `n=3` `[min, max]` ranges below have only **75 % exact median coverage** (not 95 % CIs); true Student-`t` (`df=2, t=4.3027`) 95 % CIs computed from `long_ttfa_ms_pairs` in [`bench/perf_log.jsonl`](bench/perf_log.jsonl) are shown in the rightmost column. Clean rollback wrappers remain available for R1 `var_a` (`program/model/commands_r1_baseline.cxx`: `PREFILL_VARIANT=1`, `ATTN_VARIANT=0`) and pre-R1 (`program/model/commands_prefill_base.cxx`: `PREFILL_VARIANT=0`, `ATTN_VARIANT=0`).
 
-| Variant | `long` (84 tok) TTFA Δ% (CI95) | `short` (34 tok) TTFA Δ% (CI95) | `medium` (48 tok) TTFA Δ% (CI95) | `long` `frame_ms` Δ% | Outcome |
-| --- | ---: | ---: | ---: | ---: | --- |
-| `var_a` (L2 wave order, `>= 65` tok, vs pre-R1) | **-7.53 %** (-8.84 to -4.13) | +0.13 % (-1.31 to +2.62) | +2.88 % (+1.86 to +3.09) | -0.09 % | Promoted in R1 (rollback `commands_r1_baseline.cxx`) |
-| `var_b` (single-pass low-VGPR `65..128` tok) | -4.85 % (-6.01 to -3.89) | +2.27 % (-1.59 to +2.83) | +0.73 % (+0.46 to +1.87) | +0.52 % | Dropped (beaten by `var_a`) |
-| Round 2 unified ternary (`tokens > 64` in one body) | -1.66 % (-6.15 to +1.63) | +4.97 % (+3.33 to +6.13) | +3.45 % (+3.06 to +5.68) | -0.22 % | Rejected (slower on all 3 shapes vs `var_a`) |
-| **Round 3 (`stream K=64` + `M=96` + `16-WG` CW/1-expf attn, vs `var_a`)** | **-2.56 %** (-6.02 to -2.04) | **-1.67 %** (-5.58 to -1.10) | **-2.39 %** (-5.23 to -0.48) | +0.36 % | **Promoted default** |
+| Variant | `long` (84 tok) TTFA Δ% (`n=3` `[min, max]`) | `long` Student-`t` 95 % CI (`df=2`) | `short` (34 tok) TTFA Δ% (`[min, max]`) | `medium` (48 tok) TTFA Δ% (`[min, max]`) | `long` `frame_ms` Δ% | Outcome |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `var_a` (L2 wave order, `>= 65` tok, vs pre-R1) | **-7.53 %** (-8.84 to -4.13) | [-12.87 %, -0.80 %] | +0.13 % (-1.31 to +2.62) | +2.88 % (+1.86 to +3.09) | -0.09 % | Promoted in R1 (rollback `commands_r1_baseline.cxx`) |
+| `var_b` (single-pass low-VGPR `65..128` tok) | -4.85 % (-6.01 to -3.89) | [-7.56 %, -2.28 %] | +2.27 % (-1.59 to +2.83) | +0.73 % (+0.46 to +1.87) | +0.52 % | Dropped (beaten by `var_a`) |
+| Round 2 unified ternary (`tokens > 64` in one body) | -1.66 % (-6.15 to +1.63) | [-11.77 %, +7.64 %] | +4.97 % (+3.33 to +6.13) | +3.45 % (+3.06 to +5.68) | -0.22 % | Rejected (slower on all 3 shapes vs `var_a`) |
+| **Round 3 (`stream K=64` + `M=96` + `16-WG` CW/1-expf attn, vs `var_a`)** | **-2.56 %** (-6.02 to -2.04) | **[-8.92 %, +1.83 %]** *(crosses 0 %)* | **-1.67 %** (-5.58 to -1.10) | **-2.39 %** (-5.23 to -0.48) | +0.36 % | **Promoted default (pending isolated `n>=6` re-run)** |
 
-Although `medium` (48 tokens) never executes the `tokens >= 65` branch, duplicating `wmma_linear_wide` into `wmma_linear_wide_l2order` inside the same HSA kernel grew compiled code size by ~32–33 % (`gate` `7,472 → 9,912 B`, `down` `8,916 → 11,768 B`) and SGPRs (`58 → 64`, `60 → 68`), matching prior trial `t12`'s `medium +2.4 %` regression. Round 2 tested deduplicating both bodies into a single `wmma_linear_wide` using a runtime ternary `(tokens > 64)` inside the hot `task` loop (`42/42` CPU and GPU unit, `3/3` smokes, `pcm_bit_exact=true`). Although that cut compiled code size `-22.7 %` to `-23.2 %` vs 2-body `var_a`, SGPRs rose relative to `v0` and all three shapes regressed versus 2-body `var_a`, so Round 2 was rejected unmerged. Round 3 replaced both `wmma_linear_wide` bodies with pipelined K=64 streaming (`33..64`, `>96` tokens) and overlapped single-pass M=96 (`65..96` tokens), cutting prefill VGPRs `216 (tier 4) → 144 (tier 7, +75 % occ)`, SGPRs `60–68 → 44–54`, and `wait_max` `34–36 → 16` (`0` spills), and updated `qwen_tts_dec_qkv_rope_attn_decode` to `16 WGs × 128 threads`, inline exact-split Cody-Waite `sincos` (`4 → 0` `s_swappc_b64` calls), single-`expf` uniform online softmax, and a zero-clamp `base_pos <= 16` predictor fast path (`VGPR 62 → 49`, `SGPR 56 → 30`, `LDS 5,184 → 2,848 B`, `code 19,424 → 15,708 B`, `wait_max 16 → 9`, `0` spills). Every TTFA shape improved vs `var_a` with CI95 strictly `< 0 %` (`long` `123.260 → 119.067 ms`, combined R1+R3 `135.2 → 119.1 ms`); steady `frame_ms` was neutral (`short +0.165 %`, `medium -0.736 %`, `long +0.361 %`, all CIs spanning `0 %`). A standalone `loom-benchmark` snapshot run captured a `22,116 B` `.irpf` bundle for `lin_down_768` (`2.805 ms` mean over 320 dispatches) without decoded `profile_replay`/`dropped` rows in JSON; Round 4 will isolate `attn_decode` vs `linear.cxx`, switch to `--output-format=jsonl --profile-final-batch=true` for verified `0`-drop HAL profiling, and revisit fused BF16 `gate+up+SwiGLU`/`qkv` in a separate library (under the `65,535` importer ID limit). See [`bench/decisions.jsonl`](bench/decisions.jsonl).
+Although `medium` (48 tokens) never executes the `tokens >= 65` branch, duplicating `wmma_linear_wide` into `wmma_linear_wide_l2order` inside the same HSA kernel grew compiled code size by ~32–33 % (`gate` `7,472 → 9,912 B`, `down` `8,916 → 11,768 B`) and SGPRs (`58 → 64`, `60 → 68`), matching prior trial `t12`'s `medium +2.4 %` regression. Round 2 tested deduplicating both bodies into a single `wmma_linear_wide` using a runtime ternary `(tokens > 64)` inside the hot `task` loop (`42/42` CPU and GPU unit, `3/3` smokes, `pcm_bit_exact=true`). Although that cut compiled code size `-22.7 %` to `-23.2 %` vs 2-body `var_a`, SGPRs rose relative to `v0` and all three shapes regressed versus 2-body `var_a`, so Round 2 was rejected unmerged. Round 3 replaced both `wmma_linear_wide` bodies with pipelined K=64 streaming (`33..64`, `>96` tokens) and overlapped single-pass M=96 (`65..96` tokens), cutting prefill VGPRs `216 (tier 4) → 144 (tier 7, +75 % occ)`, SGPRs `60–68 → 44–54`, and `wait_max` `34–36 → 16` (`0` spills), and updated `qwen_tts_dec_qkv_rope_attn_decode` to `16 WGs × 128 threads`, inline exact-split Cody-Waite `sincos` (`4 → 0` `s_swappc_b64` calls), single-`expf` uniform online softmax, and a zero-clamp `base_pos <= 16` predictor fast path (`VGPR 62 → 49`, `SGPR 56 → 30`, `LDS 5,184 → 2,848 B`, `code 19,424 → 15,708 B`, `wait_max 16 → 9`, `0` spills). All three TTFA medians moved down vs `var_a` (`long` `123.260 → 119.067 ms` median, `-2.563 %` median-of-pair-deltas / `-3.402 %` delta-of-medians / `-3.543 %` mean-of-pair-deltas; combined R1+R3 medians `135.2 → 119.1 ms`), though the true Student-`t` 95 % CI for `long` TTFA at `n=3` is `[-8.919 %, +1.834 %]` (crossing `0 %`); steady `frame_ms` was neutral (`short +0.165 %`, `medium -0.736 %`, `long +0.361 %`, all `[min, max]` ranges spanning `0 %`). A standalone `loom-benchmark` snapshot run captured a `22,116 B` `.irpf` bundle for `lin_down_768` (`2.805 ms` mean over 320 dispatches) without decoded `profile_replay`/`dropped` rows in JSON; Round 4 will isolate `attn_decode` vs `linear.cxx`, rerun `n >= 6` interleaved pairs for true Student-`t` CIs, switch to `--output-format=jsonl --profile-final-batch=true` for verified `0`-drop HAL profiling, and revisit fused BF16 `gate+up+SwiGLU`/`qkv` in a separate library (under the `65,535` importer ID limit). See [`bench/perf_log.jsonl`](bench/perf_log.jsonl) and [`bench/decisions.jsonl`](bench/decisions.jsonl).
 
-**Where the time goes.** The limit is the time that the weights need to come from memory, or that the arithmetic needs if that is longer. Measured with the text `long`:
+**Where the time goes (`969efbf` profile baseline).** The limit is the time that the weights need to come from memory, or that the arithmetic needs if that is longer. Measured with the text `long` (before R1/R3; latest R3 `long` TTFA median is `119.1 ms`, with a decoded R3 HAL profile scheduled in Round 4):
 
 | Part | Measured (ms) | Limit (ms) |
 | --- | ---: | ---: |
@@ -382,14 +384,14 @@ Although `medium` (48 tokens) never executes the `tokens >= 65` branch, duplicat
 | Attention of talker and predictor | 1.3 | 0.1 |
 | Sampler, norms, sums and copies | 0.4 | under 0.1 |
 | Outside the kernels | 0.2 | not known |
-| **First audio**, block of 2 frames | **135.2** | **61.1** |
+| **First audio**, block of 2 frames (`969efbf` profile) | **135.2** | **61.1** |
 | Prefill of the 84 tokens | 72.7 | 12.5 |
 | Talker and predictor, 2 frames | 52.9 | 46.7 |
 | Codec call, waits and host | 9.6 | 1.9 |
 
 So a frame takes 17 % longer than its limit, and the prefill has the most left to gain. Every kernel group with its bytes and operations is in [`bench/roofline.json`](bench/roofline.json), and what was tried is in [`bench/decisions.jsonl`](bench/decisions.jsonl). The start of a launch is in no limit, and the codec's limit rests on a rate that the GPU may exceed.
 
-**The five changes were never timed together, so there is no measured total.** The gain of the prefill change comes from `long` alone: `short` and `medium` moved by -1.6 % each, which three pairs do not resolve, and the time per frame stayed the same. Between the first two, a fix of the BF16 prefill changed the audio of some prompts with more than 32 tokens. The sampler was timed against that fixed version. The other presets were not timed with these changes. The tests compare samples. No listening test of these versions is recorded.
+**Measurement caveats:** The five pre-R1 changes were each timed only against the version immediately before them (never as a single combined A/B from `8f12c42` to `969efbf`), whereas R1 `var_a` and R3 were timed in 3 interleaved `A-B-B-A` pairs on `short`/`medium`/`long`. The prefill gain of `8024d1f` comes from `long` alone (`short` and `medium` moved by -1.6 % each, which three pairs do not resolve), and `frame_ms` stayed neutral. Between the first two changes, a fix of the BF16 prefill changed the audio of some prompts with more than 32 tokens; the sampler was timed against that fixed version. Note that upstream `model.h` and the historical W7900 table above use `kDecodeFirstFrames = 8` (640 ms) vs `2` (160 ms) here since `ded6450`, so TTFA numbers are not directly comparable across `8` vs `2`. Other presets were not timed with these changes, tests compare samples (no listening test recorded).
 
 ### CPU reference
 
@@ -456,8 +458,8 @@ portable scalar fallback.
 Commit `c8ba863` of 30 December 2026 reconciled `main` (`vector_math.loom` upstream-SDK build compatibility, `docs/reuse.md`, and `pcm_sha256` tracking in `test/bench_tts.py`) with `custom-0.6b` and Strix Halo Passes 1–8 (`perf/pass5-qwen3-tts`, now the tag `archive/perf/pass5-qwen3-tts`):
 
 - **Fused multiply-add:** All 259 vector FMA calls use `vector_fmaf(...)` backed by `program/model/vector_math.loom` (`@qwen_tts_fmaf4` / `@qwen_tts_fmaf8`), so upstream `hrx-loom 0.3.1.dev0` (`ca2bea57`) compiles the full package directly.
-- **Unified verification (Strix Halo, `hrx-loom 0.3.1.dev0`):** `25/25` Loom unit tests pass on both `x86:avx2` (`task`) and `amdgpu:gfx11-generic` (`amdgpu://0`); `1,203/1,203` compile reports pass across `x86:avx512`, `x86:avx2`, `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`, and `amdgpu:gfx90a` (including `m0`/`m1` control roots and 19 command links).
-- **`main` on 1 January 2027**, same SDK: 41 of 41 unit cases pass on both the CPU (`x86:avx2`) and the GPU (`amdgpu:gfx11-generic`, `amdgpu://0`), including `test/loom/test_q4_c16_p4.cxx` / `q4_c16_p4_test.loom` and `q4_test.loom`; 734 of 734 compile and lint reports pass for `x86:avx2` and `amdgpu:gfx11-generic` (all 4 `commands*.cxx` variants, `speech_prepare_v2` for `weight_quant=0..4`, and `loom-lint` on all 5 `weights*.loom` policies). Offline `loom-fetch --no-lock --origin=...`, `loom-import-cxx`, and `loom-link` pass for `custom`, `base-q8`, `base-q4`, `base-q4-c16`, and `base-q4-c16-p4` (with `tokenizers.text.origin` referencing `@tokenizer/tokenizer.json`). Live `loom-serve` (`amdgpu://0?maximum_queue_count=1&completion_spin_ns=1000000`) after `969efbf`: `custom` passes `test/smoke_tts.py` (ryan 2.64 s, peak 17793; vivian-zh 2.08 s, peak 16249; bit-identical same-seed PCM); `base-q4` and `base-q4-c16` both produce healthy matching output in greedy mode (78720 frames / 3.28 s, peak 13899, mean 7.875 vs 7.878) and `seed=0` (61440 frames / 2.56 s, peak 15921); `base-q4-c16-p4` fails `test/smoke_tts.py` in greedy mode (`seed=18446744073709551615` hits 983040 frames / 40.96 s, peak 2, mean 0.297 — silent/EOS-missing loop) while `seed=0` produces 59520 frames / 2.48 s, peak 17892.
+- **Unified verification (Strix Halo, `hrx-loom 0.3.1.dev0`, commit `c8ba863`):** `25/25` Loom unit tests pass on both `x86:avx2` (`task`) and `amdgpu:gfx11-generic` (`amdgpu://0`); `1,203/1,203` compile reports pass across 6 targets (`x86:avx512`, `x86:avx2`, `amdgpu:gfx11-generic`, `amdgpu:gfx12-generic`, `amdgpu:gfx942`, and `amdgpu:gfx90a`, including `m0`/`m1` control roots and 19 command links).
+- **`main` on 1 January 2027 (commit `d8a6ccf`):** same SDK: 41 of 41 unit cases pass on both the CPU (`x86:avx2`) and the GPU (`amdgpu:gfx11-generic`, `amdgpu://0`), including `test/loom/test_q4_c16_p4.cxx` / `q4_c16_p4_test.loom` and `q4_test.loom`; 734 of 734 compile and lint reports pass across 2 targets (`x86:avx2` and `amdgpu:gfx11-generic`, covering all 4 `commands*.cxx` variants, `speech_prepare_v2` for `weight_quant=0..4`, and `loom-lint` on all 5 `weights*.loom` policies). Offline `loom-fetch --no-lock --origin=...`, `loom-import-cxx`, and `loom-link` pass for `custom`, `base-q8`, `base-q4`, `base-q4-c16`, and `base-q4-c16-p4` (with `tokenizers.text.origin` referencing `@tokenizer/tokenizer.json`). Live `loom-serve` (`amdgpu://0?maximum_queue_count=1&completion_spin_ns=1000000`) after `969efbf`: `custom` passes `test/smoke_tts.py` (ryan 2.64 s, peak 17793; vivian-zh 2.08 s, peak 16249; bit-identical same-seed PCM); `base-q4` and `base-q4-c16` both produce healthy matching output in greedy mode (78720 frames / 3.28 s, peak 13899, mean 7.875 vs 7.878) and `seed=0` (61440 frames / 2.56 s, peak 15921); `base-q4-c16-p4` fails `test/smoke_tts.py` in greedy mode (`seed=18446744073709551615` hits 983040 frames / 40.96 s, peak 2, mean 0.297 — silent/EOS-missing loop) while `seed=0` produces 59520 frames / 2.48 s, peak 17892.
 - **`model.json.lock` pinned and `base-q4-c16-p4` greedy loop root-caused (1 January 2027):** `model.json.lock` (schema v2, scope `assets`, 6 origins, 25 files) was generated with `loom-fetch --update-lock --all-variants --lock-scope assets` and verified with `--dry-run --offline` across all 13 presets. CPU static audit and a pure PyTorch CPU simulation on the real `Qwen3-TTS-12Hz-1.7B-Base` checkpoint (deterministic proxy speaker vector) confirmed `base-q4-c16-p4`'s greedy EOS-missing loop is inherent Q4_1-32 numerical sensitivity of the 5-layer Code Predictor (`mean_rmse=1.480` vs Q8-32's `0.108`), not a kernel or policy bug; `base-q4-c16` remains the recommended quantized Base preset. See `OVERVIEW.md` and `bench/decisions.jsonl`.
 
 ## Status and known limits
@@ -517,6 +519,7 @@ reports the token cost of this session as **$1.33**.
 ## Attribution and license
 
 Model weights and reference code are distributed by the Qwen team under
-Apache-2.0. Adapted Loom kernel patterns follow the workspace precedents
-(`qwen3-asr-loom`, `qwen3-coder-next`, `hrx-library`). See [`NOTICE`](NOTICE)
-and [`LICENSE`](LICENSE).
+Apache-2.0. Referenced Loom kernel patterns come from `loom-fun/loom-skills`
+(MIT), `ROCm/hrx-loom-library` (MIT), and
+`loom-fun/openbmb-MiniCPM-V-4.7-1B-F16-loom` (MIT). See [`NOTICE`](NOTICE),
+[`docs/reuse.md`](docs/reuse.md), and [`LICENSE`](LICENSE).

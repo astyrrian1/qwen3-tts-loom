@@ -1,7 +1,7 @@
 # Qwen3-TTS-12Hz Strix Halo Optimization Plan (Round 4 → Round 5)
 
 - **Repository:** `qwen3-tts-loom`
-- **Target GPU:** `AMD Strix Halo / gfx1151` (`40 CUs / 212 GB/s LPDDR5X / 32 MiB MALL`, device URI `amdgpu://0?maximum_queue_count=1&completion_spin_ns=1000000`)
+- **Target GPU:** `AMD Strix Halo / gfx1151` (`40 CUs / 228 GB/s LPDDR5X preset / 32 MiB MALL`, device URI `amdgpu://0?maximum_queue_count=1&completion_spin_ns=1000000`)
 - **Note on roofline rates:** `bench/roofline.json` uses the `loom-roofline` streaming-bandwidth preset of `228 GB/s` (`226.7 GB/s` measured), `43.8 TFLOP/s` BF16 WMMA (`85 W` preset; `39.5 TFLOP/s` measured at `66–69 W`), and `6.1 TFLOP/s` FP32 vector lower bound.
 - **Baseline `main`:** `24a63a6`
 - **Status:** `R3 complete — ready for R4/R5`
@@ -63,11 +63,11 @@ Buckets at/under budget (`over_budget_ms = 0`): `talker gate, up` (`6.478`), `pr
 
 - `QWEN_TTS_PREFILL_VARIANT=2` (default in `program/model/linear.cxx`): pipelined `K=64` streaming (`wmma_linear_wide_stream` for `33..64`, `>96` tokens) + single-pass overlapped `M=96` (`wmma_linear_wide_m96` for `65..96` tokens). Compile profile (`amdgpu:gfx11-generic`, 0 spills): VGPR `216 (tier 4) → 144 (tier 7, +75 % occupancy)`, SGPR `60–68 → 44–54`, `wait_max` `34–36 → 16`.
 - `QWEN_TTS_ATTN_VARIANT=1` (default in `program/model/talker.cxx`): `16 WGs × 128 threads`, inline exact-split non-FMA Cody-Waite `sincos` (`4 → 0` `s_swappc_b64` calls), single-`expf` uniform online softmax, zero-clamp `base_pos <= 16` predictor fast path, `kAhead=4` talker loop. Compile profile: VGPR `62 → 49`, SGPR `56 → 30`, LDS `5,184 → 2,848 B`, code `19,424 → 15,708 B`, `wait_max` `16 → 9`, `0` spills.
-- Measured R3 result (3 interleaved `A-B-B-A` pairs vs R1 `var_a` on `gfx1151`, `pcm_bit_exact=true`, `42/42` GPU unit, `4/4` smoke):
-  - `short` TTFA: `111.671 → 109.973 ms` (`-1.666 %`, CI95 `[-5.580 %, -1.103 %]`)
-  - `medium` TTFA: `114.993 → 112.246 ms` (`-2.388 %`, CI95 `[-5.233 %, -0.477 %]`)
-  - `long` TTFA: `123.260 → 119.067 ms` (`-2.563 %`, CI95 `[-6.023 %, -2.042 %]`)
-  - Steady `frame_ms` (neutral, all CIs span `0 %`): `short` `28.058 → 28.391 ms` (`+0.165 %`), `medium` `28.131 → 27.848 ms` (`-0.736 %`), `long` `28.354 → 28.456 ms` (`+0.361 %`).
+- Measured R3 result (3 interleaved `A-B-B-A` pairs vs R1 `var_a` on `gfx1151`, `pcm_bit_exact=true`, `42/42` GPU unit, `4/4` smoke; **bundled `PREFILL_VARIANT=2` + `ATTN_VARIANT=1`, not isolated**; note `n=3` `[min, max]` gives only 75 % exact median coverage, NOT a 95 % CI):
+  - `short` TTFA: `111.671 → 109.973 ms` (`-1.666 %`, `n=3` `[min, max]` `[-5.580 %, -1.103 %]`)
+  - `medium` TTFA: `114.993 → 112.246 ms` (`-2.388 %`, `n=3` `[min, max]` `[-5.233 %, -0.477 %]`)
+  - `long` TTFA: `123.260 → 119.067 ms` (`-2.563 %` median / `-3.543 %` mean, `n=3` `[min, max]` `[-6.023 %, -2.042 %]`, **true Student-`t` 95 % CI `df=2`: `[-8.919 %, +1.834 %]`, crosses `0 %`** — rerun isolated `n >= 6` pairs in Round 4)
+  - Steady `frame_ms` (neutral, all `[min, max]` ranges span `0 %`): `short` `28.058 → 28.391 ms` (`+0.165 %`), `medium` `28.131 → 27.848 ms` (`-0.736 %`), `long` `28.354 → 28.456 ms` (`+0.361 %`).
 
 ### Rollback Flags & Wrappers
 
@@ -191,7 +191,7 @@ export DEVICE="amdgpu://0?maximum_queue_count=1&completion_spin_ns=1000000"
 
 - **Promote a change** only when:
   1. `pcm_bit_exact=true` across `short`, `medium`, and `long` (and `42/42+` GPU + CPU unit tests pass, `0` spills, compile reports clean).
-  2. In `>= 3` interleaved `A-B-B-A` pairs on `gfx1151`, the primary metric improves with **95 % CI strictly `< 0 %`** and no non-target shape regresses outside noise.
+  2. In `>= 6` interleaved `A-B-B-A` pairs on `gfx1151`, the primary metric improves with **true Student-`t` 95 % CI strictly `< 0 %`** (do not substitute `n=3` `[min, max]` range) and no non-target shape regresses outside noise.
   3. Rollback wrapper or macro switch remains intact and tested.
 - **Stop / graduate Round 5** when:
   - Every remaining over-budget bucket has either met its `floor / 0.9` budget OR has a measured stop reason recorded in `bench/decisions.jsonl` (launch-floor bound, importer encoding limit, or diminishing returns inside run-to-run CI95).

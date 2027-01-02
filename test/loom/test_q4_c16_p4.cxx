@@ -30,6 +30,38 @@ void test_c16p4_init_codec_work(loom::type::buffer<unsigned char> work,
   loom::view::store(slice, hdr, Index{kWorkDecodeSlice});
 }
 
+[[loom::kernel(config_test_c16_p4), loom::symbol("test_c16p4_init_codec_work_ctx")]]
+void test_c16p4_init_codec_work_ctx(loom::type::buffer<unsigned char> work,
+                                    int start, int ctx, int window, int slice) {
+  if (grid_index() != Index{0}) return;
+  auto hdr = loom::buffer::view<16>(loom::buffer::cast<int>(work), Offset{0}, {});
+  for (Index i = Index{0}; i < Index{16}; i = i + Index{1}) {
+    loom::view::store(0, hdr, i);
+  }
+  loom::view::store(start, hdr, Index{kWorkDecodeStart});
+  loom::view::store(ctx, hdr, Index{kWorkDecodeCtxStart});
+  loom::view::store(window, hdr, Index{kWorkDecodeWindow});
+  loom::view::store(slice, hdr, Index{kWorkDecodeSlice});
+}
+
+[[loom::kernel(config_test_c16_p4), loom::symbol("test_c16p4_copy_tail_rows")]]
+void test_c16p4_copy_tail_rows(loom::type::buffer<const float> src,
+                               loom::type::buffer<float> dst,
+                               Index start_row, Index rows, Index cols) {
+  loom::assume(loom::predicate::range(start_row, 0, 16777216));
+  loom::assume(loom::predicate::range(rows, 1, 16777216));
+  loom::assume(loom::predicate::range(cols, 1, 16777216));
+  Index total_src = (start_row + rows) * cols;
+  Index total_dst = rows * cols;
+  auto sv = loom::buffer::view<loom::type::dynamic>(src, loom::type::indices{total_src});
+  auto dv = loom::buffer::view<loom::type::dynamic>(dst, loom::type::indices{total_dst});
+  Index base = start_row * cols;
+  for (Index i = grid_index(); i < total_dst; i = i + grid_stride()) {
+    loom::assume(loom::predicate::lt(i, total_dst));
+    loom::view::store(loom::view::load(sv, base + i), dv, i);
+  }
+}
+
 [[loom::kernel(config_test_c16_p4), loom::symbol("test_c16p4_fill_bf16")]]
 void test_c16p4_fill_bf16(loom::type::buffer<BFloat> output, Index count, int seed) {
   loom::assume(loom::predicate::range(count, 1, 16777216));

@@ -53,7 +53,7 @@ ALL_POLICIES = [
     ("weights_q8.loom", 1, True, False, False, 19, 16),
     ("weights_q4.loom", 2, True, True, False, 19, 17),
     ("weights_q4_c16.loom", 3, True, True, True, 23, 19),
-    ("weights_q4_c16_p4.loom", 4, True, True, True, 23, 21),
+    ("weights_q4_c16_p4.loom", 4, True, True, True, 23, 19),
 ]
 
 
@@ -157,7 +157,7 @@ class WeightsPolicyTest(unittest.TestCase):
 
                 defined = self._defined_roots_for(wq)
                 for root in sorted(roots):
-                    self.assertIn(root, defined, f"Missing command root {root} for {fname}")
+                    self.assertRegex(defined, rf"\b{re.escape(root)}\b", f"Missing command root {root} for {fname}")
 
     def test_q4_predictor_roots_only_in_p4(self) -> None:
         p4_only = {"qwen_tts_pack_q4_1048576", "qwen_tts_pack_q4_3145728"}

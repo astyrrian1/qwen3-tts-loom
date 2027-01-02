@@ -5,7 +5,7 @@ import os
 import threading
 import unittest
 
-from bench_tts import raw_request
+from bench_tts import load_presets, raw_request
 
 PCM = os.urandom(3 * 76800 + 1234)
 
@@ -19,10 +19,13 @@ class Handler(BaseHTTPRequestHandler):
         if self.server.chunked:
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
-            for start in range(0, len(PCM), 76800):
-                part = PCM[start:start + 76800]
-                self.wfile.write(b"%x\r\n" % len(part) + part + b"\r\n")
-            self.wfile.write(b'0\r\nLoom-Request-Metrics: {"a": 1}\r\n\r\n')
+            try:
+                for start in range(0, len(PCM), 76800):
+                    part = PCM[start:start + 76800]
+                    self.wfile.write(b"%x\r\n" % len(part) + part + b"\r\n")
+                self.wfile.write(b'0\r\nLoom-Request-Metrics: {"a": 1}\r\n\r\n')
+            except (BrokenPipeError, ConnectionResetError):
+                pass
         else:
             self.send_header("Content-Length", str(len(PCM)))
             self.end_headers()
@@ -42,6 +45,26 @@ class RawRequestTest(unittest.TestCase):
                 server.shutdown()
                 self.assertEqual(result["pcm_sha256"], hashlib.sha256(PCM).hexdigest())
                 self.assertEqual(result["frames"], len(PCM) // 2)
+
+    def test_cancel_after_first_chunk(self):
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            server.chunked = True
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            result = raw_request(
+                f"http://127.0.0.1:{server.server_port}",
+                {"input": "x"},
+                cancel_after_first_chunk=True,
+            )
+            server.shutdown()
+            self.assertTrue(result["cancelled"])
+            self.assertEqual(result["chunk_count"], 1)
+            self.assertEqual(result["frames"], 76800 // 2)
+
+    def test_load_presets_includes_q4_variants(self):
+        presets = load_presets()
+        self.assertGreaterEqual(len(presets), 13)
+        for name in ("base-q4", "custom-q4", "base-q4-c16", "base-q4-c16-p4"):
+            self.assertIn(name, presets)
 
 
 if __name__ == "__main__":

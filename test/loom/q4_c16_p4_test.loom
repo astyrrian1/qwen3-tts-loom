@@ -3,6 +3,8 @@
 //   2. Q4_1-32 Code Predictor 5L decode and M=2 kernels vs BF16 reference
 
 kernel.decl @test_c16p4_init_codec_work() launch(%work: buffer, %window: i32, %slice: i32)
+kernel.decl @test_c16p4_init_codec_work_ctx() launch(%work: buffer, %start: i32, %ctx: i32, %window: i32, %slice: i32)
+kernel.decl @test_c16p4_copy_tail_rows() launch(%src: buffer, %dst: buffer, %start_row: index, %rows: index, %cols: index)
 kernel.decl @test_c16p4_fill_bf16() launch(%dst: buffer, %count: index, %seed: i32)
 kernel.decl @test_c16p4_fill_f32() launch(%dst: buffer, %count: index, %seed: i32)
 kernel.decl @test_c16p4_fill_f32_const() launch(%dst: buffer, %count: index, %value: f32)
@@ -160,6 +162,81 @@ check.case public @c16_codec_pwconv_f16w_parity {
   check.return
 }
 
+check.case public @c16_codec_skip_boundary_f16w_parity {
+  // start=2, ctx=0, window=2, slice=1 => reduced=1, context=1:
+  //   b4_r_d1_c1 (Scale=1920, Reach=78) => first=1842 (78 tail rows)
+  //   b4_tc      (Scale*Stride=1920, Reach=84) => first=1836 (84 tail rows)
+  %work = check.generate.fill value(0) : tensor<64xi8>
+  %s2 = check.literal value(2) : i32
+  %s0 = check.literal value(0) : i32
+  %w2 = check.literal value(2) : i32
+  %sl1 = check.literal value(1) : i32
+  %seed1 = check.literal value(13) : i32
+  %seed2 = check.literal value(27) : i32
+  %seed3 = check.literal value(39) : i32
+  %seed4 = check.literal value(51) : i32
+  %seed5 = check.literal value(63) : i32
+  %one = check.literal value(1.0) : f32
+  %half = check.literal value(0.5) : f32
+
+  %n96 = check.literal value(96) : index
+  %n_c7_x = check.literal value(184320) : index
+  %n_c7_w = check.literal value(64512) : index
+  %n_tc_x = check.literal value(122880) : index
+  %n_tc_w = check.literal value(110592) : index
+  %r1842 = check.literal value(1842) : index
+  %rows78 = check.literal value(78) : index
+  %r1836 = check.literal value(1836) : index
+  %rows84 = check.literal value(84) : index
+
+  %c7_x = check.generate.fill value(0.0) : tensor<1920x96xf32>
+  %c7_w = check.generate.fill value(0.0) : tensor<96x96x7xf32>
+  %c7_wf32 = check.generate.fill value(0.0) : tensor<7x96x96xf32>
+  %c7_wf16 = check.generate.fill value(0.0) : tensor<7x96x96xf16>
+  %c7_b = check.generate.fill value(0.0) : tensor<96xf32>
+  %alpha = check.generate.fill value(0.0) : tensor<96xf32>
+  %beta = check.generate.fill value(0.0) : tensor<96xf32>
+  %c7_ref = check.generate.fill value(0.0) : tensor<1920x96xf32>
+  %c7_f16 = check.generate.fill value(-9.0) : tensor<1920x96xf32>
+  %c7_ref_tail = check.generate.fill value(0.0) : tensor<78x96xf32>
+  %c7_f16_tail = check.generate.fill value(0.0) : tensor<78x96xf32>
+
+  %tc_x = check.generate.fill value(0.0) : tensor<640x192xf32>
+  %tc_w = check.generate.fill value(0.0) : tensor<192x96x6xf32>
+  %tc_wf32 = check.generate.fill value(0.0) : tensor<6x96x192xf32>
+  %tc_wf16 = check.generate.fill value(0.0) : tensor<6x96x192xf16>
+  %tc_ref = check.generate.fill value(0.0) : tensor<1920x96xf32>
+  %tc_f16 = check.generate.fill value(-9.0) : tensor<1920x96xf32>
+  %tc_ref_tail = check.generate.fill value(0.0) : tensor<84x96xf32>
+  %tc_f16_tail = check.generate.fill value(0.0) : tensor<84x96xf32>
+
+  kernel.launch @test_c16p4_init_codec_work_ctx[](%work, %s2, %s0, %w2, %sl1) : [](tensor<64xi8>, i32, i32, i32, i32)
+  kernel.launch @test_c16p4_fill_f32[](%c7_x, %n_c7_x, %seed1) : [](tensor<1920x96xf32>, index, i32)
+  kernel.launch @test_c16p4_fill_f32[](%c7_w, %n_c7_w, %seed2) : [](tensor<96x96x7xf32>, index, i32)
+  kernel.launch @test_c16p4_fill_f32[](%c7_b, %n96, %seed3) : [](tensor<96xf32>, index, i32)
+  kernel.launch @test_c16p4_fill_f32_const[](%alpha, %n96, %one) : [](tensor<96xf32>, index, f32)
+  kernel.launch @test_c16p4_fill_f32_const[](%beta, %n96, %half) : [](tensor<96xf32>, index, f32)
+
+  kernel.launch @test_c16p4_pack_c7_f32_96x96x7[](%c7_wf32, %c7_w) : [](tensor<7x96x96xf32>, tensor<96x96x7xf32>)
+  kernel.launch @qwen_tts_pack_c7_f16_kernel_96x96x7[](%c7_wf16, %c7_w) : [](tensor<7x96x96xf16>, tensor<96x96x7xf32>)
+  kernel.launch @test_c16p4_ref_b4_r_d1_c1_snake[](%work, %c7_x, %c7_wf32, %c7_b, %alpha, %beta, %c7_ref) : [](tensor<64xi8>, tensor<1920x96xf32>, tensor<7x96x96xf32>, tensor<96xf32>, tensor<96xf32>, tensor<96xf32>, tensor<1920x96xf32>)
+  kernel.launch @tts_codec_b4_r_d1_c1_snake_f16w[](%work, %c7_x, %c7_wf16, %c7_b, %alpha, %beta, %c7_f16) : [](tensor<64xi8>, tensor<1920x96xf32>, tensor<7x96x96xf16>, tensor<96xf32>, tensor<96xf32>, tensor<96xf32>, tensor<1920x96xf32>)
+  kernel.launch @test_c16p4_copy_tail_rows[](%c7_ref, %c7_ref_tail, %r1842, %rows78, %n96) : [](tensor<1920x96xf32>, tensor<78x96xf32>, index, index, index)
+  kernel.launch @test_c16p4_copy_tail_rows[](%c7_f16, %c7_f16_tail, %r1842, %rows78, %n96) : [](tensor<1920x96xf32>, tensor<78x96xf32>, index, index, index)
+  check.expect.approximate actual(%c7_f16_tail) expected(%c7_ref_tail) atol(1.0e-3) rtol(2.0e-3) nan(different) : tensor<78x96xf32>, tensor<78x96xf32>
+
+  kernel.launch @test_c16p4_fill_f32[](%tc_x, %n_tc_x, %seed4) : [](tensor<640x192xf32>, index, i32)
+  kernel.launch @test_c16p4_fill_f32[](%tc_w, %n_tc_w, %seed5) : [](tensor<192x96x6xf32>, index, i32)
+  kernel.launch @test_c16p4_pack_tc_f32_192x96x6[](%tc_wf32, %tc_w) : [](tensor<6x96x192xf32>, tensor<192x96x6xf32>)
+  kernel.launch @qwen_tts_pack_tc_f16_kernel_192x96x6[](%tc_wf16, %tc_w) : [](tensor<6x96x192xf16>, tensor<192x96x6xf32>)
+  kernel.launch @test_c16p4_ref_b4_tc[](%work, %tc_x, %tc_wf32, %c7_b, %tc_ref) : [](tensor<64xi8>, tensor<640x192xf32>, tensor<6x96x192xf32>, tensor<96xf32>, tensor<1920x96xf32>)
+  kernel.launch @tts_codec_b4_tc_f16w[](%work, %tc_x, %tc_wf16, %c7_b, %tc_f16) : [](tensor<64xi8>, tensor<640x192xf32>, tensor<6x96x192xf16>, tensor<96xf32>, tensor<1920x96xf32>)
+  kernel.launch @test_c16p4_copy_tail_rows[](%tc_ref, %tc_ref_tail, %r1836, %rows84, %n96) : [](tensor<1920x96xf32>, tensor<84x96xf32>, index, index, index)
+  kernel.launch @test_c16p4_copy_tail_rows[](%tc_f16, %tc_f16_tail, %r1836, %rows84, %n96) : [](tensor<1920x96xf32>, tensor<84x96xf32>, index, index, index)
+  check.expect.approximate actual(%tc_f16_tail) expected(%tc_ref_tail) atol(1.0e-3) rtol(2.0e-3) nan(different) : tensor<84x96xf32>, tensor<84x96xf32>
+  check.return
+}
+
 check.case public @p4_predictor_decode_and_m2_parity {
   %x1_1024 = check.generate.fill value(0.0) : tensor<1x1024xbf16>
   %x1_2048 = check.generate.fill value(0.0) : tensor<1x2048xbf16>
@@ -175,13 +252,17 @@ check.case public @p4_predictor_decode_and_m2_parity {
   %wd = check.generate.fill value(0.0) : tensor<1024x3072xbf16>
   %qw = check.generate.fill value(0.0) : tensor<2048x1024xbf16>
   %kw = check.generate.fill value(0.0) : tensor<1024x1024xbf16>
+  %vw = check.generate.fill value(0.0) : tensor<1024x1024xbf16>
   %gw = check.generate.fill value(0.0) : tensor<3072x1024xbf16>
+  %uw = check.generate.fill value(0.0) : tensor<3072x1024xbf16>
 
   %wo_q4 = check.generate.fill value(0) : tensor<1310720xi8>
   %wd_q4 = check.generate.fill value(0) : tensor<1966080xi8>
   %qw_q4 = check.generate.fill value(0) : tensor<1310720xi8>
   %kw_q4 = check.generate.fill value(0) : tensor<655360xi8>
+  %vw_q4 = check.generate.fill value(0) : tensor<655360xi8>
   %gw_q4 = check.generate.fill value(0) : tensor<1966080xi8>
+  %uw_q4 = check.generate.fill value(0) : tensor<1966080xi8>
 
   %sq_ref = check.generate.fill value(0.0) : tensor<128xf32>
   %sq_q4 = check.generate.fill value(0.0) : tensor<128xf32>
@@ -226,6 +307,8 @@ check.case public @p4_predictor_decode_and_m2_parity {
   %s5 = check.literal value(5) : i32
   %s6 = check.literal value(6) : i32
   %s7 = check.literal value(7) : i32
+  %s8 = check.literal value(8) : i32
+  %s9 = check.literal value(9) : i32
 
   kernel.launch @test_c16p4_fill_bf16[](%x1_1024, %n1024, %s1) : [](tensor<1x1024xbf16>, index, i32)
   kernel.launch @test_c16p4_fill_bf16[](%x1_2048, %n2048, %s2) : [](tensor<1x2048xbf16>, index, i32)
@@ -241,50 +324,56 @@ check.case public @p4_predictor_decode_and_m2_parity {
   kernel.launch @test_c16p4_fill_bf16[](%wd, %n3m, %s6) : [](tensor<1024x3072xbf16>, index, i32)
   kernel.launch @test_c16p4_fill_bf16[](%qw, %n2m, %s7) : [](tensor<2048x1024xbf16>, index, i32)
   kernel.launch @test_c16p4_fill_bf16[](%kw, %n1m, %s2) : [](tensor<1024x1024xbf16>, index, i32)
+  kernel.launch @test_c16p4_fill_bf16[](%vw, %n1m, %s8) : [](tensor<1024x1024xbf16>, index, i32)
   kernel.launch @test_c16p4_fill_bf16[](%gw, %n3m, %s3) : [](tensor<3072x1024xbf16>, index, i32)
+  kernel.launch @test_c16p4_fill_bf16[](%uw, %n3m, %s9) : [](tensor<3072x1024xbf16>, index, i32)
 
   kernel.launch @qwen_tts_pack_q4_kernel_2097152[](%wo_q4, %wo) : [](tensor<1310720xi8>, tensor<1024x2048xbf16>)
   kernel.launch @qwen_tts_pack_q4_kernel_3145728[](%wd_q4, %wd) : [](tensor<1966080xi8>, tensor<1024x3072xbf16>)
   kernel.launch @qwen_tts_pack_q4_kernel_2097152[](%qw_q4, %qw) : [](tensor<1310720xi8>, tensor<2048x1024xbf16>)
   kernel.launch @qwen_tts_pack_q4_kernel_1048576[](%kw_q4, %kw) : [](tensor<655360xi8>, tensor<1024x1024xbf16>)
+  kernel.launch @qwen_tts_pack_q4_kernel_1048576[](%vw_q4, %vw) : [](tensor<655360xi8>, tensor<1024x1024xbf16>)
   kernel.launch @qwen_tts_pack_q4_kernel_3145728[](%gw_q4, %gw) : [](tensor<1966080xi8>, tensor<3072x1024xbf16>)
+  kernel.launch @qwen_tts_pack_q4_kernel_3145728[](%uw_q4, %uw) : [](tensor<1966080xi8>, tensor<3072x1024xbf16>)
 
   // Decode M=1 residual + sq_partials + inline-RMSNorm QKV + GateUp+SwiGLU
   kernel.launch @qwen_tts_lin_po_decode_sq[](%x1_2048, %wo, %res1, %po_ref, %sq_ref) : [](tensor<1x2048xbf16>, tensor<1024x2048xbf16>, tensor<1x1024xbf16>, tensor<1x1024xbf16>, tensor<128xf32>)
   kernel.launch @qwen_tts_lin_q4_po_decode_sq[](%x1_2048, %wo_q4, %res1, %po_q4, %sq_q4) : [](tensor<1x2048xbf16>, tensor<1310720xi8>, tensor<1x1024xbf16>, tensor<1x1024xbf16>, tensor<128xf32>)
-  check.expect.approximate actual(%po_q4) expected(%po_ref) atol(2.5e-1) rtol(2.0e-1) nan(different) : tensor<1x1024xbf16>, tensor<1x1024xbf16>
+  check.expect.approximate actual(%po_q4) expected(%po_ref) atol(4.0e-2) rtol(2.0e-1) nan(different) : tensor<1x1024xbf16>, tensor<1x1024xbf16>
+  check.expect.approximate actual(%sq_q4) expected(%sq_ref) atol(2.5e-2) rtol(2.0e-1) nan(different) : tensor<128xf32>, tensor<128xf32>
 
   kernel.launch @qwen_tts_lin_pdown_decode_sq[](%x1_3072, %wd, %res1, %pd_ref, %sq_ref) : [](tensor<1x3072xbf16>, tensor<1024x3072xbf16>, tensor<1x1024xbf16>, tensor<1x1024xbf16>, tensor<128xf32>)
   kernel.launch @qwen_tts_lin_q4_pdown_decode_sq[](%x1_3072, %wd_q4, %res1, %pd_q4, %sq_q4) : [](tensor<1x3072xbf16>, tensor<1966080xi8>, tensor<1x1024xbf16>, tensor<1x1024xbf16>, tensor<128xf32>)
-  check.expect.approximate actual(%pd_q4) expected(%pd_ref) atol(2.5e-1) rtol(2.0e-1) nan(different) : tensor<1x1024xbf16>, tensor<1x1024xbf16>
+  check.expect.approximate actual(%pd_q4) expected(%pd_ref) atol(4.0e-2) rtol(2.0e-1) nan(different) : tensor<1x1024xbf16>, tensor<1x1024xbf16>
+  check.expect.approximate actual(%sq_q4) expected(%sq_ref) atol(2.5e-2) rtol(2.0e-1) nan(different) : tensor<128xf32>, tensor<128xf32>
 
-  kernel.launch @qwen_tts_lin_pred_qkv_norm[](%po_ref, %lnw, %sq_ref, %qw, %kw, %kw, %qo_ref, %ko_ref, %vo_ref) : [](tensor<1x1024xbf16>, tensor<1024xbf16>, tensor<128xf32>, tensor<2048x1024xbf16>, tensor<1024x1024xbf16>, tensor<1024x1024xbf16>, tensor<1x2048xbf16>, tensor<1x1024xbf16>, tensor<1x1024xbf16>)
-  kernel.launch @qwen_tts_lin_q4_pred_qkv_norm[](%po_ref, %lnw, %sq_ref, %qw_q4, %kw_q4, %kw_q4, %qo_q4, %ko_q4, %vo_q4) : [](tensor<1x1024xbf16>, tensor<1024xbf16>, tensor<128xf32>, tensor<1310720xi8>, tensor<655360xi8>, tensor<655360xi8>, tensor<1x2048xbf16>, tensor<1x1024xbf16>, tensor<1x1024xbf16>)
+  kernel.launch @qwen_tts_lin_pred_qkv_norm[](%po_ref, %lnw, %sq_ref, %qw, %kw, %vw, %qo_ref, %ko_ref, %vo_ref) : [](tensor<1x1024xbf16>, tensor<1024xbf16>, tensor<128xf32>, tensor<2048x1024xbf16>, tensor<1024x1024xbf16>, tensor<1024x1024xbf16>, tensor<1x2048xbf16>, tensor<1x1024xbf16>, tensor<1x1024xbf16>)
+  kernel.launch @qwen_tts_lin_q4_pred_qkv_norm[](%po_ref, %lnw, %sq_ref, %qw_q4, %kw_q4, %vw_q4, %qo_q4, %ko_q4, %vo_q4) : [](tensor<1x1024xbf16>, tensor<1024xbf16>, tensor<128xf32>, tensor<1310720xi8>, tensor<655360xi8>, tensor<655360xi8>, tensor<1x2048xbf16>, tensor<1x1024xbf16>, tensor<1x1024xbf16>)
   check.expect.approximate actual(%qo_q4) expected(%qo_ref) atol(5.0e-1) rtol(2.0e-1) nan(different) : tensor<1x2048xbf16>, tensor<1x2048xbf16>
   check.expect.approximate actual(%ko_q4) expected(%ko_ref) atol(5.0e-1) rtol(2.0e-1) nan(different) : tensor<1x1024xbf16>, tensor<1x1024xbf16>
   check.expect.approximate actual(%vo_q4) expected(%vo_ref) atol(5.0e-1) rtol(2.0e-1) nan(different) : tensor<1x1024xbf16>, tensor<1x1024xbf16>
 
-  kernel.launch @qwen_tts_lin_pred_gateup_swiglu_norm[](%pd_ref, %lnw, %sq_ref, %gw, %gw, %gu_ref) : [](tensor<1x1024xbf16>, tensor<1024xbf16>, tensor<128xf32>, tensor<3072x1024xbf16>, tensor<3072x1024xbf16>, tensor<1x3072xbf16>)
-  kernel.launch @qwen_tts_lin_q4_pred_gateup_swiglu_norm[](%pd_ref, %lnw, %sq_ref, %gw_q4, %gw_q4, %gu_q4) : [](tensor<1x1024xbf16>, tensor<1024xbf16>, tensor<128xf32>, tensor<1966080xi8>, tensor<1966080xi8>, tensor<1x3072xbf16>)
+  kernel.launch @qwen_tts_lin_pred_gateup_swiglu_norm[](%pd_ref, %lnw, %sq_ref, %gw, %uw, %gu_ref) : [](tensor<1x1024xbf16>, tensor<1024xbf16>, tensor<128xf32>, tensor<3072x1024xbf16>, tensor<3072x1024xbf16>, tensor<1x3072xbf16>)
+  kernel.launch @qwen_tts_lin_q4_pred_gateup_swiglu_norm[](%pd_ref, %lnw, %sq_ref, %gw_q4, %uw_q4, %gu_q4) : [](tensor<1x1024xbf16>, tensor<1024xbf16>, tensor<128xf32>, tensor<1966080xi8>, tensor<1966080xi8>, tensor<1x3072xbf16>)
   check.expect.approximate actual(%gu_q4) expected(%gu_ref) atol(1.0) rtol(2.0e-1) nan(different) : tensor<1x3072xbf16>, tensor<1x3072xbf16>
 
   // M=2 PO, PDOWN, QKV, GateUp+SwiGLU
   kernel.launch @qwen_tts_lin_po_m2[](%x2_2048, %wo, %res2, %po2_ref) : [](tensor<2x2048xbf16>, tensor<1024x2048xbf16>, tensor<2x1024xbf16>, tensor<2x1024xbf16>)
   kernel.launch @qwen_tts_lin_q4_po_m2[](%x2_2048, %wo_q4, %res2, %po2_q4) : [](tensor<2x2048xbf16>, tensor<1310720xi8>, tensor<2x1024xbf16>, tensor<2x1024xbf16>)
-  check.expect.approximate actual(%po2_q4) expected(%po2_ref) atol(2.5e-1) rtol(2.0e-1) nan(different) : tensor<2x1024xbf16>, tensor<2x1024xbf16>
+  check.expect.approximate actual(%po2_q4) expected(%po2_ref) atol(4.0e-2) rtol(2.0e-1) nan(different) : tensor<2x1024xbf16>, tensor<2x1024xbf16>
 
   kernel.launch @qwen_tts_lin_pdown_m2[](%x2_3072, %wd, %res2, %pd2_ref) : [](tensor<2x3072xbf16>, tensor<1024x3072xbf16>, tensor<2x1024xbf16>, tensor<2x1024xbf16>)
   kernel.launch @qwen_tts_lin_q4_pdown_m2[](%x2_3072, %wd_q4, %res2, %pd2_q4) : [](tensor<2x3072xbf16>, tensor<1966080xi8>, tensor<2x1024xbf16>, tensor<2x1024xbf16>)
-  check.expect.approximate actual(%pd2_q4) expected(%pd2_ref) atol(2.5e-1) rtol(2.0e-1) nan(different) : tensor<2x1024xbf16>, tensor<2x1024xbf16>
+  check.expect.approximate actual(%pd2_q4) expected(%pd2_ref) atol(4.0e-2) rtol(2.0e-1) nan(different) : tensor<2x1024xbf16>, tensor<2x1024xbf16>
 
-  kernel.launch @qwen_tts_lin_pred_qkv_m2[](%x2_1024, %qw, %kw, %kw, %qo2_ref, %ko2_ref, %vo2_ref) : [](tensor<2x1024xbf16>, tensor<2048x1024xbf16>, tensor<1024x1024xbf16>, tensor<1024x1024xbf16>, tensor<2x2048xbf16>, tensor<2x1024xbf16>, tensor<2x1024xbf16>)
-  kernel.launch @qwen_tts_lin_q4_pred_qkv_m2[](%x2_1024, %qw_q4, %kw_q4, %kw_q4, %qo2_q4, %ko2_q4, %vo2_q4) : [](tensor<2x1024xbf16>, tensor<1310720xi8>, tensor<655360xi8>, tensor<655360xi8>, tensor<2x2048xbf16>, tensor<2x1024xbf16>, tensor<2x1024xbf16>)
-  check.expect.approximate actual(%qo2_q4) expected(%qo2_ref) atol(2.5e-1) rtol(2.0e-1) nan(different) : tensor<2x2048xbf16>, tensor<2x2048xbf16>
-  check.expect.approximate actual(%ko2_q4) expected(%ko2_ref) atol(2.5e-1) rtol(2.0e-1) nan(different) : tensor<2x1024xbf16>, tensor<2x1024xbf16>
-  check.expect.approximate actual(%vo2_q4) expected(%vo2_ref) atol(2.5e-1) rtol(2.0e-1) nan(different) : tensor<2x1024xbf16>, tensor<2x1024xbf16>
+  kernel.launch @qwen_tts_lin_pred_qkv_m2[](%x2_1024, %qw, %kw, %vw, %qo2_ref, %ko2_ref, %vo2_ref) : [](tensor<2x1024xbf16>, tensor<2048x1024xbf16>, tensor<1024x1024xbf16>, tensor<1024x1024xbf16>, tensor<2x2048xbf16>, tensor<2x1024xbf16>, tensor<2x1024xbf16>)
+  kernel.launch @qwen_tts_lin_q4_pred_qkv_m2[](%x2_1024, %qw_q4, %kw_q4, %vw_q4, %qo2_q4, %ko2_q4, %vo2_q4) : [](tensor<2x1024xbf16>, tensor<1310720xi8>, tensor<655360xi8>, tensor<655360xi8>, tensor<2x2048xbf16>, tensor<2x1024xbf16>, tensor<2x1024xbf16>)
+  check.expect.approximate actual(%qo2_q4) expected(%qo2_ref) atol(3.0e-2) rtol(2.0e-1) nan(different) : tensor<2x2048xbf16>, tensor<2x2048xbf16>
+  check.expect.approximate actual(%ko2_q4) expected(%ko2_ref) atol(3.0e-2) rtol(2.0e-1) nan(different) : tensor<2x1024xbf16>, tensor<2x1024xbf16>
+  check.expect.approximate actual(%vo2_q4) expected(%vo2_ref) atol(3.0e-2) rtol(2.0e-1) nan(different) : tensor<2x1024xbf16>, tensor<2x1024xbf16>
 
-  kernel.launch @qwen_tts_lin_pred_gateup_swiglu_m2[](%x2_1024, %gw, %gw, %gu2_ref) : [](tensor<2x1024xbf16>, tensor<3072x1024xbf16>, tensor<3072x1024xbf16>, tensor<2x3072xbf16>)
-  kernel.launch @qwen_tts_lin_q4_pred_gateup_swiglu_m2[](%x2_1024, %gw_q4, %gw_q4, %gu2_q4) : [](tensor<2x1024xbf16>, tensor<1966080xi8>, tensor<1966080xi8>, tensor<2x3072xbf16>)
-  check.expect.approximate actual(%gu2_q4) expected(%gu2_ref) atol(2.5e-1) rtol(2.0e-1) nan(different) : tensor<2x3072xbf16>, tensor<2x3072xbf16>
+  kernel.launch @qwen_tts_lin_pred_gateup_swiglu_m2[](%x2_1024, %gw, %uw, %gu2_ref) : [](tensor<2x1024xbf16>, tensor<3072x1024xbf16>, tensor<3072x1024xbf16>, tensor<2x3072xbf16>)
+  kernel.launch @qwen_tts_lin_q4_pred_gateup_swiglu_m2[](%x2_1024, %gw_q4, %uw_q4, %gu2_q4) : [](tensor<2x1024xbf16>, tensor<1966080xi8>, tensor<1966080xi8>, tensor<2x3072xbf16>)
+  check.expect.approximate actual(%gu2_q4) expected(%gu2_ref) atol(5.0e-3) rtol(2.0e-1) nan(different) : tensor<2x3072xbf16>, tensor<2x3072xbf16>
   check.return
 }

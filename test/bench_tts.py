@@ -54,7 +54,11 @@ def percentile(values, p):
     return ordered[low] * (1 - frac) + ordered[high] * frac
 
 
-def raw_request(url, payload, timeout=900):
+def load_presets():
+    return sorted(json.loads((ROOT / "model.json").read_text())["presets"].keys())
+
+
+def raw_request(url, payload, timeout=900, cancel_after_first_chunk=False):
     parsed = urllib.parse.urlparse(url)
     host = parsed.hostname or "127.0.0.1"
     port = parsed.port or 80
@@ -68,7 +72,7 @@ def raw_request(url, payload, timeout=900):
     ).encode()
     sock = socket.create_connection((host, port), timeout=timeout)
     sock.settimeout(timeout)
-    start = time.time()
+    start = time.monotonic()
     sock.sendall(head + body)
     f = sock.makefile("rb")
     status_line = f.readline().decode("ascii", "replace").strip()
@@ -86,8 +90,8 @@ def raw_request(url, payload, timeout=900):
     chunks = []
     total = 0
     first_audio = None
-    first_audio_bytes = None
     trailer = None
+    cancelled = False
     if headers.get("transfer-encoding", "").lower() == "chunked":
         while True:
             size_line = f.readline().strip()
@@ -109,24 +113,24 @@ def raw_request(url, payload, timeout=900):
                 break
             data = f.read(size)
             f.read(2)
-            now = time.time()
+            now = time.monotonic()
             if data:
                 total += len(data)
                 if first_audio is None:
                     first_audio = now
-                    first_audio_bytes = data[:2]
                 chunks.append((now - start, len(data) // 2, data))
-                if first_audio_bytes == b"":
-                    first_audio_bytes = data[:2]
+                if cancel_after_first_chunk:
+                    cancelled = True
+                    break
     else:
         length = int(headers.get("content-length", "0") or 0)
         data = f.read(length)
-        now = time.time()
+        now = time.monotonic()
         if data:
             total = len(data)
             first_audio = now
             chunks.append((now - start, len(data) // 2, data))
-    end = time.time()
+    end = time.monotonic()
     f.close()
     sock.close()
     frames = total // 2
@@ -144,14 +148,14 @@ def raw_request(url, payload, timeout=900):
         "chunk_times_s": [c[0] for c in chunks],
         "pcm_sha256": hashlib.sha256(b"".join(c[2] for c in chunks)).hexdigest(),
         "trailer": trailer,
+        "cancelled": cancelled,
     }
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--url", default="http://127.0.0.1:18080")
-    parser.add_argument("--preset", choices=["custom", "custom-0.6b", "custom-q8", "custom-0.6b-q8", "voicedesign", "base", "base-0.6b", "base-q8", "base-0.6b-q8"],
-                        default="custom")
+    parser.add_argument("--preset", choices=load_presets(), default="custom")
     parser.add_argument("--cases", default="short,medium,long")
     parser.add_argument("--manifest", default=str(ROOT / "test" / "tts_cases.json"))
     parser.add_argument("--warm-repeats", type=int, default=3)
@@ -182,18 +186,16 @@ def main():
     for name in selected:
         if name in DEFAULT_CASES:
             case = dict(DEFAULT_CASES[name])
-            if args.preset in ("custom-0.6b", "custom-q8", "custom-0.6b-q8"):
+            if args.preset.startswith("custom"):
                 case["preset"] = args.preset
-            elif args.preset != "custom":
-                case = dict(case)
-                if args.preset == "voicedesign":
-                    case["preset"] = "voicedesign"
-                    case["voice"] = "design"
-                    case["instructions"] = "A warm, dry, slightly sarcastic friend in her early thirties."
-                elif args.preset in ("base", "base-0.6b", "base-q8", "base-0.6b-q8"):
-                    case["preset"] = args.preset
-                    case["voice"] = "reference"
-                    case["instructions"] = ""
+            elif args.preset == "voicedesign":
+                case["preset"] = "voicedesign"
+                case["voice"] = "design"
+                case["instructions"] = "A warm, dry, slightly sarcastic friend in her early thirties."
+            elif args.preset.startswith("base"):
+                case["preset"] = args.preset
+                case["voice"] = "reference"
+                case["instructions"] = ""
             cases.append((name, case))
         elif name in by_id:
             cases.append((name, by_id[name]))
@@ -239,18 +241,21 @@ def main():
               f"PCM {' '.join(sorted({r['pcm_sha256'][:12] for r in warm}))}")
 
     if args.cancel:
-        case = cases[0][1]
+        case = cases[-1][1]
         payload = {
             "model": MODEL, "input": case["text"], "voice": case["voice"],
             "seed": 0, "response_format": "pcm",
         }
         if case.get("instructions"):
             payload["instructions"] = case["instructions"]
-        rec = raw_request(url, payload)
-        # Cancel timing is covered by boundary; record health now.
+        rec = raw_request(url, payload, cancel_after_first_chunk=True)
+        assert rec["cancelled"], "cancel requested but server did not stream chunked audio"
         status2 = get_json(url + "/v1/status")
-        assert status2, "status after benchmark failed"
-        print(f"post-bench health ok; first case ttfa {rec['ttfa_s']*1000:.1f} ms")
+        assert status2, "status after mid-stream cancel failed"
+        follow = raw_request(url, payload)
+        assert follow["status"] == 200 and follow["frames"] > 0, "follow-up request after cancel failed"
+        print(f"cancel check ok: dropped after {rec['frames']} frames "
+              f"(ttfa {rec['ttfa_s']*1000:.1f} ms), recovered with {follow['frames']} frames")
 
     summary = {
         "url": url, "preset": args.preset, "memory": memory,

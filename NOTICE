@@ -52,11 +52,13 @@ See [`docs/reuse.md`](docs/reuse.md) for the full reuse record.
   `motif/tensor/linear_tiled.loom`: workgroup-memory tiled weight-loading
   pattern for prefill products adopted in commit `8024d1f` (re-implemented in
   `program/model/linear.cxx`).
-- **`loom-fun/openbmb-MiniCPM-V-4.7-1B-F16-loom`** @ `aa28b5a3` —
-  `@g_gemm_f16_store`: referenced alongside `linear_tiled.loom` for the
-  workgroup-memory tiled prefill weight-loading design in commit `8024d1f`.
-  License text for that Hugging Face repository was not recorded in
-  `docs/reuse.md`; no source code was copied verbatim.
+- **`loom-fun/openbmb-MiniCPM-V-4.7-1B-F16-loom`** (MIT License) @
+  `aa28b5a33c6efb9841a93663dce774bd1c3230f3` — `@g_gemm_f16_store`: referenced
+  alongside `linear_tiled.loom` for the workgroup-memory tiled prefill
+  weight-loading design in commit `8024d1f` (no source code copied verbatim).
+  License declared as `license: mit` in the repository's `README.md` YAML
+  frontmatter / Hugging Face model card metadata; the underlying base model
+  `openbmb/MiniCPM-V-4.7-1B-gguf` is Apache-2.0.
 
 ### MIT License (applies to MIT-licensed referenced projects above)
 
