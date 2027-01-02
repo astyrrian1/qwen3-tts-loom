@@ -1111,7 +1111,7 @@
       }
     },
     "base-q4-c16-p4": {
-      "description": "Qwen3-TTS-12Hz-1.7B-Base with load-time planar Q4_1-32 Talker 28L + Code Predictor 5L linear weights, Q8-32 heads/MTP, and opt-in FP16 Code2Wav heavy conv/pwconv weights (FP32 accumulation & SnakeBeta math).",
+      "description": "EXPERIMENTAL (requires sampling; greedy mode hits a 512-frame / 40.96 s silent EOS-missing loop — use base-q4-c16 for reliable greedy and sampled output). Qwen3-TTS-12Hz-1.7B-Base with load-time planar Q4_1-32 Talker 28L + Code Predictor 5L linear weights, Q8-32 heads/MTP, and opt-in FP16 Code2Wav heavy conv/pwconv weights (FP32 accumulation & SnakeBeta math).",
       "services": {
         "speech": {
           "programs": [
@@ -1163,11 +1163,11 @@
       "variant": "custom-1.7b",
       "programs": "source",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
-        "weights_bytes": 4515582468,
-        "workload": "Original BF16 talker and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
+        "weights_bytes": 4515695644,
+        "workload": "Raw checkpoint bytes (safetensors headers included) for BF16 talker and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
       },
       "request": {
         "input": "Yeah, sure, that'll definitely work.",
@@ -1184,11 +1184,11 @@
       "variant": "voicedesign-1.7b",
       "programs": "source",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
-        "weights_bytes": 4515582468,
-        "workload": "Original BF16 talker and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
+        "weights_bytes": 4515695644,
+        "workload": "Raw checkpoint bytes (safetensors headers included) for BF16 talker and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
       },
       "request": {
         "input": "Yeah, sure, that'll definitely work.",
@@ -1205,11 +1205,11 @@
       "variant": "base-1.7b",
       "programs": "source",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
-        "weights_bytes": 4539584644,
-        "workload": "Original BF16 talker + speaker-encoder and F32 speech-tokenizer parameters; request rows, KV caches, decode workspace, and upload scratch excluded."
+        "weights_bytes": 4539706836,
+        "workload": "Raw checkpoint bytes (safetensors headers included) for BF16 talker + speaker-encoder and F32 speech-tokenizer parameters; request rows, KV caches, decode workspace, and upload scratch excluded."
       },
       "request": {
         "input": "Yeah, sure, that'll definitely work.",
@@ -1225,11 +1225,11 @@
       "variant": "custom-0.6b",
       "programs": "source",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
         "weights_bytes": 2493919668,
-        "workload": "Original BF16 talker and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
+        "workload": "Raw checkpoint bytes (safetensors headers included) for BF16 talker and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
       },
       "request": {
         "input": "Yeah, sure, that'll definitely work.",
@@ -1246,11 +1246,11 @@
       "variant": "base-0.6b",
       "programs": "source",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
         "weights_bytes": 2511637364,
-        "workload": "Original BF16 talker + speaker-encoder and F32 speech-tokenizer parameters; request rows, KV caches, decode workspace, and upload scratch excluded."
+        "workload": "Raw checkpoint bytes (safetensors headers included) for BF16 talker + speaker-encoder and F32 speech-tokenizer parameters; request rows, KV caches, decode workspace, and upload scratch excluded."
       },
       "request": {
         "input": "Yeah, sure, that'll definitely work.",
@@ -1266,11 +1266,11 @@
       "variant": "base-q8",
       "programs": "source",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
-        "weights_bytes": 3107295364,
-        "workload": "Load-time planar Q8-32 (i8 + f16) talker + code predictor linear weights, BF16 embeddings/norms/speaker-encoder, and F32 speech-tokenizer parameters; request rows, KV caches, decode workspace, and upload scratch excluded."
+        "weights_bytes": 3107417556,
+        "workload": "Raw checkpoint bytes (safetensors headers included) minus load-time Q8-32 savings: planar Q8-32 (i8 + f16) talker + code predictor linear weights, BF16 embeddings/norms/speaker-encoder, and F32 speech-tokenizer parameters; request rows, KV caches, decode workspace, and upload scratch excluded."
       },
       "request": {
         "input": "Yeah, sure, that'll definitely work.",
@@ -1286,11 +1286,11 @@
       "variant": "custom-q8",
       "programs": "source",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
-        "weights_bytes": 3083293188,
-        "workload": "Load-time planar Q8-32 (i8 + f16) talker + code predictor linear weights, BF16 embeddings/norms, and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
+        "weights_bytes": 3083406364,
+        "workload": "Raw checkpoint bytes (safetensors headers included) minus load-time Q8-32 savings: planar Q8-32 (i8 + f16) talker + code predictor linear weights, BF16 embeddings/norms, and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
       },
       "request": {
         "input": "Yeah, sure, that'll definitely work.",
@@ -1307,11 +1307,11 @@
       "variant": "custom-0.6b-q8",
       "programs": "source",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
         "weights_bytes": 1974874548,
-        "workload": "Load-time planar Q8-32 (i8 + f16) talker + code predictor linear weights, BF16 embeddings/norms, and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
+        "workload": "Raw checkpoint bytes (safetensors headers included) minus load-time Q8-32 savings: planar Q8-32 (i8 + f16) talker + code predictor linear weights, BF16 embeddings/norms, and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
       },
       "request": {
         "input": "Yeah, sure, that'll definitely work.",
@@ -1328,11 +1328,11 @@
       "variant": "base-0.6b-q8",
       "programs": "source",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
         "weights_bytes": 1992592244,
-        "workload": "Load-time planar Q8-32 (i8 + f16) talker + code predictor linear weights, BF16 embeddings/norms/speaker-encoder, and F32 speech-tokenizer parameters; request rows, KV caches, decode workspace, and upload scratch excluded."
+        "workload": "Raw checkpoint bytes (safetensors headers included) minus load-time Q8-32 savings: planar Q8-32 (i8 + f16) talker + code predictor linear weights, BF16 embeddings/norms/speaker-encoder, and F32 speech-tokenizer parameters; request rows, KV caches, decode workspace, and upload scratch excluded."
       },
       "request": {
         "input": "Yeah, sure, that'll definitely work.",
@@ -1348,11 +1348,11 @@
       "variant": "base-q4",
       "programs": "source_q4",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
-        "weights_bytes": 2490732676,
-        "workload": "Load-time planar Q4_1-32 Talker 28L linear weights, Q8-32 Code Predictor 5L + codec_head, BF16 embeddings/norms/speaker-encoder, and F32 speech-tokenizer parameters; request rows, KV caches, decode workspace, and upload scratch excluded."
+        "weights_bytes": 2490854868,
+        "workload": "Raw checkpoint bytes (safetensors headers included) minus load-time Q4_1-32/Q8-32 savings: planar Q4_1-32 Talker 28L linear weights, Q8-32 Code Predictor 5L + codec_head, BF16 embeddings/norms/speaker-encoder, and F32 speech-tokenizer parameters; request rows, KV caches, decode workspace, and upload scratch excluded."
       },
       "request": {
         "input": "Yeah, sure, that'll definitely work.",
@@ -1368,11 +1368,11 @@
       "variant": "custom-q4",
       "programs": "source_q4",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
-        "weights_bytes": 2466730500,
-        "workload": "Load-time planar Q4_1-32 Talker 28L linear weights, Q8-32 Code Predictor 5L + codec_head, BF16 embeddings/norms, and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
+        "weights_bytes": 2466843676,
+        "workload": "Raw checkpoint bytes (safetensors headers included) minus load-time Q4_1-32/Q8-32 savings: planar Q4_1-32 Talker 28L linear weights, Q8-32 Code Predictor 5L + codec_head, BF16 embeddings/norms, and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
       },
       "request": {
         "input": "Yeah, sure, that'll definitely work.",
@@ -1389,11 +1389,11 @@
       "variant": "base-q4-c16",
       "programs": "source_q4_c16",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
-        "weights_bytes": 2348820612,
-        "workload": "Load-time planar Q4_1-32 Talker 28L linear weights, Q8-32 Code Predictor 5L + codec_head, BF16 embeddings/norms/speaker-encoder, and FP16 Code2Wav heavy conv/pwconv weights (~135.3 MiB saved vs F32); request rows, KV caches, decode workspace, and upload scratch excluded."
+        "weights_bytes": 2348942804,
+        "workload": "Raw checkpoint bytes (safetensors headers included) minus load-time Q4_1-32/Q8-32/FP16 savings: planar Q4_1-32 Talker 28L linear weights, Q8-32 Code Predictor 5L + codec_head, BF16 embeddings/norms/speaker-encoder, and FP16 Code2Wav heavy conv/pwconv weights (~135.3 MiB saved vs F32); request rows, KV caches, decode workspace, and upload scratch excluded."
       },
       "request": {
         "input": "Yeah, sure, that'll definitely work.",
@@ -1409,11 +1409,11 @@
       "variant": "base-q4-c16-p4",
       "programs": "source_q4_c16_p4",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
-        "weights_bytes": 2314414212,
-        "workload": "Load-time planar Q4_1-32 Talker 28L + Code Predictor 5L linear weights, Q8-32 lm_head/MTP/codec_head, BF16 embeddings/norms/speaker-encoder, and FP16 Code2Wav heavy conv/pwconv weights (~168.2 MiB saved vs F32, -32.8 MiB vs base-q4-c16)."
+        "weights_bytes": 2314536404,
+        "workload": "Raw checkpoint bytes (safetensors headers included) minus load-time Q4_1-32/Q8-32/FP16 savings: planar Q4_1-32 Talker 28L + Code Predictor 5L linear weights, Q8-32 lm_head/MTP/codec_head, BF16 embeddings/norms/speaker-encoder, and FP16 Code2Wav heavy conv/pwconv weights (~168.2 MiB saved vs F32, -32.8 MiB vs base-q4-c16); request rows, KV caches, decode workspace, and upload scratch excluded."
       },
       "request": {
         "input": "Yeah, sure, that'll definitely work.",
@@ -1421,7 +1421,7 @@
         "response_format": "pcm"
       },
       "workload": {
-        "description": "English companion-style utterance cloned from the registered Base reference recording (x-vector mode; ABI 2 upload carries audio only)."
+        "description": "EXPERIMENTAL (requires sampling; greedy mode hits a 512-frame silent EOS-missing loop). English companion-style utterance cloned from the registered Base reference recording (x-vector mode; ABI 2 upload carries audio only)."
       }
     }
   }
