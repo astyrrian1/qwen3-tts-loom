@@ -58,7 +58,7 @@ Float4 r3_vector_fmaf(Float4 a, Float4 b, Float4 c);
 
 [[loom::inline]] static Index r3_resolve_position(
     int position_arg, loom::type::buffer<unsigned char> work) {
-  int value = position_arg == -2 ? r3_work_word(work, kWorkTalkerPosition)
+  int value = position_arg < 0 ? r3_work_word(work, kWorkTalkerPosition)
                                  : position_arg;
   loom::assume(loom::predicate::range(value, 0, kContextCapacity - 1));
   return loom::index::cast(value);
