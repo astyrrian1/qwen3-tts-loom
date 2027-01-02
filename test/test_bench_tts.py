@@ -16,7 +16,21 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self.rfile.read(int(self.headers["Content-Length"]))
         self.send_response(200)
-        if self.server.chunked:
+        if getattr(self.server, "truncate_eof", False):
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            part = PCM[:100]
+            self.wfile.write(b"%x\r\n" % len(part) + part + b"\r\n")
+            self.wfile.flush()
+            self.close_connection = True
+        elif getattr(self.server, "odd_chunks", False):
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            for start, end in ((0, 5), (5, 8), (8, 13), (13, 16)):
+                part = PCM[start:end]
+                self.wfile.write(b"%x\r\n" % len(part) + part + b"\r\n")
+            self.wfile.write(b"0\r\n\r\n")
+        elif self.server.chunked:
             self.send_header("Transfer-Encoding", "chunked")
             self.end_headers()
             try:
@@ -65,6 +79,30 @@ class RawRequestTest(unittest.TestCase):
         self.assertGreaterEqual(len(presets), 13)
         for name in ("base-q4", "custom-q4", "base-q4-c16", "base-q4-c16-p4"):
             self.assertIn(name, presets)
+
+    def test_chunked_eof_raises_instead_of_spinning(self):
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            server.chunked = True
+            server.truncate_eof = True
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                with self.assertRaises(RuntimeError):
+                    raw_request(f"http://127.0.0.1:{server.server_port}", {"input": "x"}, timeout=5)
+            finally:
+                server.shutdown()
+
+    def test_chunked_odd_byte_boundaries_preserve_frame_count(self):
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            server.chunked = True
+            server.odd_chunks = True
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            try:
+                result = raw_request(f"http://127.0.0.1:{server.server_port}", {"input": "x"})
+            finally:
+                server.shutdown()
+            self.assertEqual(result["pcm_sha256"], hashlib.sha256(PCM[:16]).hexdigest())
+            self.assertEqual(result["frames"], 8)
+            self.assertEqual(round(sum(result["chunk_audio_s"]) * 24000), 8)
 
 
 if __name__ == "__main__":

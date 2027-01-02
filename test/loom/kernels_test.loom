@@ -244,12 +244,15 @@ check.case public @transconv_pack_tiled_multitile {
   kernel.launch @test_transconv_ref_64x32x6_s3[%in_t](%x, %w_raw, %b, %y_ref, %in_t) : [index](tensor<67x64xf32>, tensor<64x32x6xf32>, tensor<32xf32>, tensor<201x32xf32>, index)
   kernel.launch @test_transconv_prod_64x32x6_s3[%in_t](%x, %w_pack, %b, %y_prod, %in_t) : [index](tensor<67x64xf32>, tensor<6x32x64xf32>, tensor<32xf32>, tensor<201x32xf32>, index)
   check.expect.approximate actual(%y_prod) expected(%y_ref) atol(1.0e-4) rtol(1.0e-4) nan(different) : tensor<201x32xf32>, tensor<201x32xf32>
-  // Only the last token is needed: from its tile on, the bits are those of the full run.
+  // Only the last token is needed: skipped prefix stays -1.0 and row 200 matches bitwise.
   %y_late = check.generate.fill value(-1.0) : tensor<201x32xf32>
+  %y_late_skip_exp = check.generate.fill value(-1.0) : tensor<200x32xf32>
   kernel.launch @test_transconv_late_64x32x6_s3[%in_t](%x, %w_pack, %b, %y_late, %in_t) : [index](tensor<67x64xf32>, tensor<6x32x64xf32>, tensor<32xf32>, tensor<201x32xf32>, index)
-  %y_late_tail = check.tensor.view %y_late offset(24576) : tensor<201x32xf32> -> tensor<9x32xf32>
-  %y_prod_tail = check.tensor.view %y_prod offset(24576) : tensor<201x32xf32> -> tensor<9x32xf32>
-  check.expect.bitwise actual(%y_late_tail) expected(%y_prod_tail) : tensor<9x32xf32>
+  %y_late_prefix = check.tensor.view %y_late offset(0) : tensor<201x32xf32> -> tensor<200x32xf32>
+  check.expect.bitwise actual(%y_late_prefix) expected(%y_late_skip_exp) : tensor<200x32xf32>
+  %y_late_tail = check.tensor.view %y_late offset(25600) : tensor<201x32xf32> -> tensor<1x32xf32>
+  %y_prod_tail = check.tensor.view %y_prod offset(25600) : tensor<201x32xf32> -> tensor<1x32xf32>
+  check.expect.bitwise actual(%y_late_tail) expected(%y_prod_tail) : tensor<1x32xf32>
   check.return
 }
 

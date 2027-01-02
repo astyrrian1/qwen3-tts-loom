@@ -69,13 +69,52 @@ jobs:
                   card_assets.add(t["origin"])
               for voice in sp["voices"].values():
                   card_assets.add(voice["file"]["path"])
-          lock_files = {f["origin"]: f["size"] for f in lock.get("files", [])}
+          lock_files = {}
+          hex64 = re.compile(r"^[0-9a-f]{64}$")
+          for f in lock.get("files", []):
+              orig = f["origin"]
+              if orig in lock_files:
+                  errors.append(f"model.json.lock: duplicate file origin {orig}")
+              size = f.get("size")
+              if not isinstance(size, int) or size <= 0:
+                  errors.append(f"model.json.lock: invalid size {size!r} for {orig}")
+              sha = f.get("sha256", "")
+              if not isinstance(sha, str) or not hex64.match(sha):
+                  errors.append(f"model.json.lock: invalid sha256 {sha!r} for {orig}")
+              lock_files[orig] = size
           if card_assets != set(lock_files.keys()):
               errors.append(
                   f"asset parity mismatch between model.json and model.json.lock: "
                   f"missing_in_lock={sorted(card_assets - set(lock_files))}, "
                   f"unused_in_lock={sorted(set(lock_files) - card_assets)}"
               )
+          # Exact element counts for load-time quantized linear tensors and F16 codec tensors.
+          talker_17b = 28 * 48 * 1024 * 1024
+          talker_06b = 28 * 15 * 1024 * 1024
+          pred_5l = 5 * 15 * 1024 * 1024
+          lm_heads = 15 * 2048 * 1024
+          mtp_17b = 2048 * 1024
+          codec_head_17b = 3072 * 2048
+          codec_head_06b = 3072 * 1024
+          def _policy_codec_f16_save(policy_name):
+              txt = (root / "program/model" / policy_name).read_text(encoding="utf-8")
+              body = txt[txt.index("func.def public @prepare_weight("):]
+              total = 0
+              keys = 0
+              root_name = None
+              for line in body.splitlines():
+                  if re.search(r'buffer\.constant\s+utf8\("decoder\.[^"]+"\)', line):
+                      keys += 1
+                  rm = re.search(r'%root\s*=\s*buffer\.constant\s+utf8\("(qwen_tts_pack_[^"]+)"\)', line)
+                  if rm:
+                      root_name = rm.group(1)
+                  bm = re.search(r'%bytes\s*=\s*scalar\.constant\s+(\d+)\s*:\s*i64', line)
+                  if bm and root_name is not None:
+                      if "_f16_" in root_name:
+                          total += keys * int(bm.group(1)) // 2
+                      keys = 0
+                      root_name = None
+              return total
           prepare_src = (root / "program/service/speech/prepare.cxx").read_text(encoding="utf-8")
           m_cap = re.search(r"(\d+)\s*,\s*//\s*request_capacity", prepare_src)
           if not m_cap:
@@ -87,11 +126,29 @@ jobs:
                   if pending != req_cap:
                       errors.append(f"preset {pname}: pending_requests={pending} != request_capacity={req_cap}")
                   sp = card["variants"][preset["variant"]]["services"]["speech"]
-                  if sp.get("config", {}).get("tts.weight_quant", 0) == 0:
-                      expected_wb = sum(lock_files[f["origin"]] for f in sp["parameters"]["model"]["files"] if f["origin"] in lock_files)
-                      actual_wb = preset.get("memory", {}).get("weights_bytes")
-                      if actual_wb != expected_wb:
-                          errors.append(f"preset {pname}: weights_bytes={actual_wb} != lock raw sum={expected_wb}")
+                  cfg = sp.get("config", {})
+                  wq = cfg.get("tts.weight_quant", 0)
+                  ms = cfg.get("tts.model_size", 0)
+                  raw_wb = sum(lock_files[f["origin"]] for f in sp["parameters"]["model"]["files"] if f["origin"] in lock_files)
+                  actual_wb = preset.get("memory", {}).get("weights_bytes")
+                  # BF16=2 B/elem; Q8-32=17/16 B/elem (-15/16); Q4_1-32=10/16 B/elem (-22/16).
+                  if wq == 0:
+                      expected_wb = raw_wb
+                  elif wq == 1 and ms == 0:
+                      expected_wb = raw_wb - (talker_17b + pred_5l + lm_heads + mtp_17b + codec_head_17b) * 15 // 16
+                  elif wq == 1 and ms == 1:
+                      expected_wb = raw_wb - (talker_06b + pred_5l + lm_heads + codec_head_06b) * 15 // 16
+                  elif wq == 2 and ms == 0:
+                      expected_wb = raw_wb - talker_17b * 22 // 16 - (pred_5l + lm_heads + mtp_17b + codec_head_17b) * 15 // 16
+                  elif wq == 3 and ms == 0:
+                      expected_wb = raw_wb - talker_17b * 22 // 16 - (pred_5l + lm_heads + mtp_17b + codec_head_17b) * 15 // 16 - _policy_codec_f16_save("weights_q4_c16.loom")
+                  elif wq == 4 and ms == 0:
+                      expected_wb = raw_wb - (talker_17b + pred_5l) * 22 // 16 - (lm_heads + mtp_17b + codec_head_17b) * 15 // 16 - _policy_codec_f16_save("weights_q4_c16_p4.loom")
+                  else:
+                      expected_wb = None
+                      errors.append(f"preset {pname}: unhandled (model_size={ms}, weight_quant={wq}) weights_bytes check")
+                  if expected_wb is not None and actual_wb != expected_wb:
+                      errors.append(f"preset {pname}: weights_bytes={actual_wb} != expected={expected_wb} (wq={wq}, ms={ms})")
 
           binary_ext = {".png", ".jpg", ".jpeg", ".gif", ".npy", ".npz", ".bin", ".vmfb", ".wav", ".gguf", ".safetensors", ".pt", ".pth", ".onnx", ".o", ".so", ".a", ".pdf"}
           patterns = [

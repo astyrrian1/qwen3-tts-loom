@@ -991,6 +991,7 @@ template <int VocabN, bool TalkerMode>
     int place = 0;
     if (greedy == 0) {
       // The running sums give both the total and the place of the draw.
+      static_assert(kSamplingTopK % 2 == 0, "kSamplingTopK must be even");
       float upto[kSamplingTopK];
       float sum = 0.0f;
       [[loom::unroll]]

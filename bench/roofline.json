@@ -49,6 +49,6 @@
   "The codec's intermediate results are not counted. In its last layers they are larger than the weights.",
   "The launch of a kernel is in no limit.",
   "No kernel above 1 % of its row runs with one lane per workgroup. They have 32 to 256.",
-  "Per-bucket numbers above are the 969efbf baseline profile. Latest E2E on gfx1151 after Round 3 (3 interleaved A-B-B-A pairs vs R1 var_a, pcm_bit_exact=true): text `long` ttfa_ms = 119.067 ms (-2.563 % vs R1's 123.260 ms; combined R1+R3 from 135.173 ms), steady frame_ms neutral (28.456 ms vs 28.354 ms, +0.361 %, CI95 spans 0 %)."
+  "Per-bucket numbers above are the 969efbf baseline profile. Latest E2E on gfx1151 after Round 3 (3 interleaved A-B-B-A pairs vs R1 var_a, bundled PREFILL_VARIANT=2 + ATTN_VARIANT=1, pcm_bit_exact=true): text `long` ttfa_ms = 119.067 ms vs R1's 123.260 ms (-2.563 % median-of-pair-deltas, -3.402 % delta-of-medians, Student-t 95 % CI df=2 [-8.919 %, +1.834 %], crossing 0 %; combined R1+R3 from 135.173 ms), steady frame_ms neutral (28.456 ms vs 28.354 ms, +0.361 %, n=3 [min, max] [-4.184 %, +1.491 %] spans 0 %)."
  ]
 }

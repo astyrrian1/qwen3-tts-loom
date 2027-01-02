@@ -48,6 +48,8 @@ void test_c16p4_init_codec_work_ctx(loom::type::buffer<unsigned char> work,
 void test_c16p4_copy_tail_rows(loom::type::buffer<const float> src,
                                loom::type::buffer<float> dst,
                                Index start_row, Index rows, Index cols) {
+  static_assert(2LL * 16777216LL * 16777216LL < 9223372036854775807LL,
+                "start_row + rows times cols must fit signed 64-bit Index");
   loom::assume(loom::predicate::range(start_row, 0, 16777216));
   loom::assume(loom::predicate::range(rows, 1, 16777216));
   loom::assume(loom::predicate::range(cols, 1, 16777216));
@@ -59,6 +61,7 @@ void test_c16p4_copy_tail_rows(loom::type::buffer<const float> src,
   for (Index i = grid_index(); i < total_dst; i = i + grid_stride()) {
     loom::assume(loom::predicate::lt(i, total_dst));
     Index src_i = base + i;
+    loom::assume(loom::predicate::ge(src_i, Index{0}));
     loom::assume(loom::predicate::lt(src_i, total_src));
     loom::view::store(loom::view::load(sv, src_i), dv, i);
   }
@@ -148,7 +151,7 @@ void test_c16p4_ref_b4_r_d1_c1_snake(loom::type::buffer<unsigned char> work,
                                      loom::type::buffer<float> output) {
   Index tokens = codec_decode_window(work) * Index{1920};
   f32_conv7_snake_fallback_body<96, 96, 7, 1, float>(
-      tokens, input, weight, bias, alpha, beta, output);
+      tokens, Index{0}, input, weight, bias, alpha, beta, output);
 }
 
 [[loom::kernel(config_tts_transconv), loom::symbol("test_c16p4_ref_b4_tc")]]
@@ -159,7 +162,7 @@ void test_c16p4_ref_b4_tc(loom::type::buffer<unsigned char> work,
                           loom::type::buffer<float> output) {
   Index in_tokens = codec_decode_window(work) * Index{640};
   f32_transconv_fallback_body<192, 96, 6, 3, float>(
-      in_tokens, input, weight, bias, output);
+      in_tokens, Index{0}, input, weight, bias, output);
 }
 
 [[loom::kernel(config_tts_codec_wg128), loom::symbol("test_c16p4_pack_c7_f32_96x96x7")]]

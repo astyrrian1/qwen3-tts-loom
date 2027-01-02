@@ -67,6 +67,9 @@ SpeechPrepareValue speech_prepare_v2(ConstBytes directory,
       loom::buffer::root(loom::buffer::constant("model"));
   int model_source = source_scope(model_scope);
   int weight_quant = loom::index::cast<int>(tts_weight_quant);
+  require(weight_quant >= 0 && weight_quant <= 4,
+          loom::buffer::root(loom::buffer::constant(
+              "Qwen3-TTS unsupported tts.weight_quant value")));
   require(static_cast<int>(!(model_size == 1 && weight_quant >= 2)),
           loom::buffer::root(loom::buffer::constant(
               "Qwen3-TTS 0.6B does not support tts.weight_quant >= 2 (Q4)")));

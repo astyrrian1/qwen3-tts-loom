@@ -75,64 +75,75 @@ def raw_request(url, payload, timeout=900, cancel_after_first_chunk=False):
     start = time.monotonic()
     sock.sendall(head + body)
     f = sock.makefile("rb")
-    status_line = f.readline().decode("ascii", "replace").strip()
-    if not status_line:
-        raise RuntimeError("empty HTTP response")
-    parts = status_line.split()
-    code = int(parts[1]) if len(parts) > 1 else 0
-    headers = {}
-    while True:
-        line = f.readline()
-        if line in (b"\r\n", b"\n", b""):
-            break
-        key, _, value = line.decode("latin-1").partition(":")
-        headers[key.strip().lower()] = value.strip()
-    chunks = []
-    total = 0
-    first_audio = None
-    trailer = None
-    cancelled = False
-    if headers.get("transfer-encoding", "").lower() == "chunked":
+    try:
+        status_line = f.readline().decode("ascii", "replace").strip()
+        if not status_line:
+            raise RuntimeError("empty HTTP response")
+        parts = status_line.split()
+        code = int(parts[1]) if len(parts) > 1 else 0
+        headers = {}
         while True:
-            size_line = f.readline().strip()
-            if not size_line:
-                continue
-            size = int(size_line.split(b";")[0], 16)
-            if size == 0:
-                # trailers
-                while True:
-                    line = f.readline()
-                    if line in (b"\r\n", b"\n", b""):
-                        break
-                    key, _, value = line.decode("latin-1").partition(":")
-                    if key.strip().lower() == "loom-request-metrics":
-                        try:
-                            trailer = json.loads(value.strip())
-                        except Exception:
-                            pass
+            line = f.readline()
+            if line in (b"\r\n", b"\n", b""):
                 break
-            data = f.read(size)
-            f.read(2)
+            key, _, value = line.decode("latin-1").partition(":")
+            headers[key.strip().lower()] = value.strip()
+        chunks = []
+        total = 0
+        first_audio = None
+        trailer = None
+        cancelled = False
+        if headers.get("transfer-encoding", "").lower() == "chunked":
+            while True:
+                raw_line = f.readline()
+                if not raw_line:
+                    raise RuntimeError("unexpected EOF reading HTTP chunk size")
+                size_line = raw_line.strip()
+                if not size_line:
+                    continue
+                size = int(size_line.split(b";")[0], 16)
+                if size == 0:
+                    # trailers
+                    while True:
+                        line = f.readline()
+                        if line in (b"\r\n", b"\n", b""):
+                            break
+                        key, _, value = line.decode("latin-1").partition(":")
+                        if key.strip().lower() == "loom-request-metrics":
+                            try:
+                                trailer = json.loads(value.strip())
+                            except Exception:
+                                pass
+                    break
+                data = f.read(size)
+                if len(data) != size:
+                    raise RuntimeError("unexpected EOF reading HTTP chunk body")
+                crlf = f.read(2)
+                if crlf != b"\r\n":
+                    raise RuntimeError("malformed HTTP chunk terminator")
+                now = time.monotonic()
+                if data:
+                    prev_frames = total // 2
+                    total += len(data)
+                    new_frames = total // 2 - prev_frames
+                    if first_audio is None:
+                        first_audio = now
+                    chunks.append((now - start, new_frames, data))
+                    if cancel_after_first_chunk:
+                        cancelled = True
+                        break
+        else:
+            length = int(headers.get("content-length", "0") or 0)
+            data = f.read(length)
             now = time.monotonic()
             if data:
-                total += len(data)
-                if first_audio is None:
-                    first_audio = now
+                total = len(data)
+                first_audio = now
                 chunks.append((now - start, len(data) // 2, data))
-                if cancel_after_first_chunk:
-                    cancelled = True
-                    break
-    else:
-        length = int(headers.get("content-length", "0") or 0)
-        data = f.read(length)
-        now = time.monotonic()
-        if data:
-            total = len(data)
-            first_audio = now
-            chunks.append((now - start, len(data) // 2, data))
-    end = time.monotonic()
-    f.close()
-    sock.close()
+        end = time.monotonic()
+    finally:
+        f.close()
+        sock.close()
     frames = total // 2
     ttfa = ((first_audio - start) if first_audio else end - start)
     return {

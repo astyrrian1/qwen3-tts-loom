@@ -198,9 +198,8 @@ void test_tc_64x32x6_s3_fallback(Index in_tokens, Index first,
                                  loom::type::buffer<const float> weight,
                                  loom::type::buffer<const float> bias,
                                  loom::type::buffer<float> output) {
-  (void)first;
-  f32_transconv_fallback_body<64, 32, 6, 3>(in_tokens, input, weight, bias,
-                                            output);
+  f32_transconv_fallback_body<64, 32, 6, 3>(in_tokens, first, input, weight,
+                                            bias, output);
 }
 
 LOOM_DEVICE LOOM_TEMPLATE_DEF(test_tc_64x32x6_s3_impl)
@@ -652,7 +651,7 @@ void test_conv7_ref_d9(loom::type::buffer<const float> input,
                 loom::type::buffer<const float> beta,                         \
                 loom::type::buffer<float> output) {                           \
     f32_conv7_snake_fallback_body<64, 32, 7, Dil>(                            \
-        tokens, input, weight, bias, alpha, beta, output);                    \
+        tokens, Index{0}, input, weight, bias, alpha, beta, output);          \
   }                                                                           \
   LOOM_DEVICE LOOM_TEMPLATE_DEF(sym##_impl)                                   \
   [[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]                 \

@@ -11,7 +11,7 @@
 
 ## 1. Current Baseline vs. Roofline
 
-Per-bucket breakdowns in `bench/roofline.json` are anchored to commit `969efbf` (`trial t11`, preset `custom`, text `long`, seed 0). Round 3 (`opt/campaign-r3`, merged onto `main` before `24a63a6`) improved `ttfa_ms` to `119.067 ms` (`-2.563 %` vs R1 `var_a`'s `123.260 ms`; combined R1+R3 vs `969efbf`'s `135.173 ms`) while holding `frame_ms` neutral (`28.456 ms` vs `28.354 ms`). A decoded 0-drop HAL profile for R3 is scheduled in Round 4.
+Per-bucket breakdowns in `bench/roofline.json` are anchored to commit `969efbf` (`trial t11`, preset `custom`, text `long`, seed 0). Round 3 (`24a63a6`) improved `ttfa_ms` to `119.067 ms` (`-2.563 %` median-of-pair-deltas / `-3.402 %` delta-of-medians vs R1 `var_a`'s `123.260 ms`, Student-`t` 95 % CI `[-8.919 %, +1.834 %]` crossing `0 %`; combined R1+R3 vs `969efbf`'s `135.173 ms`) while holding `frame_ms` neutral (`28.456 ms` vs `28.354 ms`). A decoded 0-drop HAL profile for R3 is scheduled in Round 4.
 
 ### Top-Level Metrics (`bench/roofline.json` + `bench/targets.jsonl`)
 
@@ -191,7 +191,7 @@ export DEVICE="amdgpu://0?maximum_queue_count=1&completion_spin_ns=1000000"
 
 - **Promote a change** only when:
   1. `pcm_bit_exact=true` across `short`, `medium`, and `long` (and `42/42+` GPU + CPU unit tests pass, `0` spills, compile reports clean).
-  2. In `>= 6` interleaved `A-B-B-A` pairs on `gfx1151`, the primary metric improves with **true Student-`t` 95 % CI strictly `< 0 %`** (do not substitute `n=3` `[min, max]` range) and no non-target shape regresses outside noise.
+  2. In `>= 6` interleaved `A-B-B-A` pairs on `gfx1151`, the primary metric improves with **true Student-`t` 95 % CI strictly `< 0 %`** (do not substitute `n=3` `[min, max]` range, which has only 75 % exact median coverage) and no non-target shape regresses outside noise.
   3. Rollback wrapper or macro switch remains intact and tested.
 - **Stop / graduate Round 5** when:
   - Every remaining over-budget bucket has either met its `floor / 0.9` budget OR has a measured stop reason recorded in `bench/decisions.jsonl` (launch-floor bound, importer encoding limit, or diminishing returns inside run-to-run CI95).
