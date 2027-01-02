@@ -58,7 +58,9 @@ void test_c16p4_copy_tail_rows(loom::type::buffer<const float> src,
   Index base = start_row * cols;
   for (Index i = grid_index(); i < total_dst; i = i + grid_stride()) {
     loom::assume(loom::predicate::lt(i, total_dst));
-    loom::view::store(loom::view::load(sv, base + i), dv, i);
+    Index src_i = base + i;
+    loom::assume(loom::predicate::lt(src_i, total_src));
+    loom::view::store(loom::view::load(sv, src_i), dv, i);
   }
 }
 
