@@ -117,7 +117,7 @@ def main():
         res = run(cmd)
         err_path.write_text(res.stdout + res.stderr)
         ok = (res.returncode == 0 and
-              not re.search(r"(?i)warning:|error:", res.stdout + res.stderr))
+              not re.search(r"(?i)\b(?:warning|error):", res.stdout + res.stderr))
         return (kind, root, target, ok, res.returncode,
                 res.stdout + res.stderr)
 

@@ -69,7 +69,19 @@ jobs:
                   card_assets.add(t["origin"])
               for voice in sp["voices"].values():
                   card_assets.add(voice["file"]["path"])
-          lock_files = {f["origin"]: f["size"] for f in lock.get("files", [])}
+          lock_files = {}
+          hex64 = re.compile(r"^[0-9a-f]{64}$")
+          for f in lock.get("files", []):
+              orig = f["origin"]
+              if orig in lock_files:
+                  errors.append(f"model.json.lock: duplicate file origin {orig}")
+              size = f.get("size")
+              if not isinstance(size, int) or size <= 0:
+                  errors.append(f"model.json.lock: invalid size {size!r} for {orig}")
+              sha = f.get("sha256", "")
+              if not isinstance(sha, str) or not hex64.match(sha):
+                  errors.append(f"model.json.lock: invalid sha256 {sha!r} for {orig}")
+              lock_files[orig] = size
           if card_assets != set(lock_files.keys()):
               errors.append(
                   f"asset parity mismatch between model.json and model.json.lock: "

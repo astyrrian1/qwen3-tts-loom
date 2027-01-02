@@ -58,22 +58,14 @@ applicable):
   `README.md` YAML frontmatter / Hugging Face model card metadata; the
   underlying base model `openbmb/MiniCPM-V-4.7-1B-gguf` is Apache-2.0.
 
-### MIT License (applies to MIT-licensed referenced projects above)
+### Upstream license provenance note
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+The three upstream references above are MIT-licensed design references; their
+patterns were re-implemented in C++ inside this package with no verbatim source
+code copied, so no separate third-party MIT copyright notice is embedded here.
+Consult each upstream repository's `LICENSE` file at the pinned revision above
+for its copyright holders and full MIT license terms:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+- `https://github.com/loom-fun/loom-skills/blob/115655e/LICENSE`
+- `https://github.com/ROCm/hrx-loom-library/blob/fd76ddce/LICENSE`
+- `https://huggingface.co/loom-fun/openbmb-MiniCPM-V-4.7-1B-F16-loom/blob/aa28b5a33c6efb9841a93663dce774bd1c3230f3/LICENSE`

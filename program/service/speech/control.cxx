@@ -195,6 +195,8 @@ static int variant_from_config() {
 VoiceValue speech_prepare_voice_v2(Bytes model, long long slot,
                                    Bytes samples, long long rate,
                                    long long channels) {
+  check_valid(byte_length(as_const(model)) >= 20,
+              loom::buffer::constant("Qwen3-TTS model state is truncated"));
   int variant = variant_from_config();
   if (variant == 2) {
     check_valid(slot >= 0 && slot < 16,
@@ -344,6 +346,8 @@ RequestValue speech_prepare_request_v2(Bytes model, Bytes text, Bytes voice,
   float one = 1.0f;
   check_valid(speed == one,
               loom::buffer::constant("Qwen3-TTS supports speed 1 only"));
+  check_valid(byte_length(as_const(model)) >= 20,
+              loom::buffer::constant("Qwen3-TTS model state is truncated"));
   long long voice_len = byte_length(as_const(voice));
   check_valid(voice_len == kVoiceStateBytes,
               loom::buffer::constant("Qwen3-TTS voice state is invalid"));
@@ -351,6 +355,8 @@ RequestValue speech_prepare_request_v2(Bytes model, Bytes text, Bytes voice,
   int speaker = read_i32(as_const(voice), 4);
   int language = read_i32(as_const(voice), 8);
   int slot = read_i32(as_const(voice), 12);
+  check_valid(slot >= 0 && slot < 16,
+              loom::buffer::constant("Qwen3-TTS voice slot is invalid"));
   int variant = variant_from_config();
   check_valid(kind == variant,
               loom::buffer::constant(
@@ -400,6 +406,9 @@ RequestValue speech_prepare_request_v2(Bytes model, Bytes text, Bytes voice,
   check_valid(main_count >= 8,
               loom::buffer::constant(
                   "Qwen3-TTS prompt exceeds token capacity (short)"));
+  check_valid(byte_length(as_const(main_enc.tokens)) >= main_count * 4,
+              loom::buffer::constant(
+                  "Qwen3-TTS tokenizer returned truncated prompt buffer"));
   check_valid(read_i32(as_const(main_enc.tokens), 0) ==
                       static_cast<int>(kImStartToken) &&
                   read_i32(as_const(main_enc.tokens), 4) ==
@@ -450,6 +459,9 @@ RequestValue speech_prepare_request_v2(Bytes model, Bytes text, Bytes voice,
     check_valid(instr_tokens <= kMaxInstructTokens && instr_tokens > 0,
                 loom::buffer::constant(
                     "Qwen3-TTS instruction exceeds token capacity"));
+    check_valid(byte_length(as_const(instr_enc.tokens)) >= instr_tokens * 4,
+                loom::buffer::constant(
+                    "Qwen3-TTS tokenizer returned truncated instruction buffer"));
     for (long long i = 0; i < instr_tokens; i = i + 1) {
       int tok = read_i32(as_const(instr_enc.tokens), i * 4);
       check_valid(tok >= 0 && tok < kTextVocab,
@@ -664,11 +676,16 @@ WorkValue speech_prepare_work_v2(Bytes model, Bytes state) {
 [[loom::symbol("speech_prepare_batch_v2")]]
 BatchValue speech_prepare_batch_v2(Bytes model, Bytes tags, Bytes ranges,
                                    Bytes packed) {
+  check_valid(byte_length(as_const(model)) >= 20,
+              loom::buffer::constant("Qwen3-TTS model state is truncated"));
   long long ranges_len = byte_length(as_const(ranges));
   check_valid(ranges_len == 24,
               loom::buffer::constant(
                   "Qwen3-TTS serialized batch expects one request"));
   long long row = read_i64(as_const(ranges), 0);
+  check_valid(row >= 0 && row < 2,
+              loom::buffer::constant(
+                  "Qwen3-TTS batch row index out of bounds"));
   long long offset = read_i64(as_const(ranges), 8);
   long long length = read_i64(as_const(ranges), 16);
   long long packed_len = byte_length(as_const(packed));
@@ -724,6 +741,8 @@ BatchValue speech_prepare_batch_v2(Bytes model, Bytes tags, Bytes ranges,
 void speech_generate_v2(Bytes plan, HalBufferPtr work, HalBufferPtr request,
                         HalBufferPtr conditioning, HalBufferPtr stream,
                         HalBufferPtr output) {
+  check_valid(byte_length(as_const(plan)) >= 16,
+              loom::buffer::constant("Qwen3-TTS batch plan is truncated"));
   int stage_index = read_i32(as_const(plan), 4);
   int decode_new = read_i32(as_const(plan), 8);
   int kind = read_i32(as_const(plan), 12);
@@ -757,6 +776,9 @@ CompleteValue speech_complete_v2(Bytes model, Bytes state, Bytes plan,
     return {0, 0, 0, 1};
   }
   if (phase == kPhasePrefill) {
+    check_valid(byte_length(as_const(feedback)) >= 4,
+                loom::buffer::constant(
+                    "Qwen3-TTS prefill feedback buffer is truncated"));
     int token = read_i32(as_const(feedback), 0);
     check_valid(token >= 0 && token < kTalkerVocab,
                 loom::buffer::constant(
@@ -776,6 +798,9 @@ CompleteValue speech_complete_v2(Bytes model, Bytes state, Bytes plan,
     return {empty_pos, 0, 0, 0};
   }
   if (phase == kPhaseTalker) {
+    check_valid(byte_length(as_const(feedback)) >= 4,
+                loom::buffer::constant(
+                    "Qwen3-TTS talker feedback buffer is truncated"));
     int token = read_i32(as_const(feedback), 0);
     check_valid(token >= 0 && token < kTalkerVocab,
                 loom::buffer::constant(
