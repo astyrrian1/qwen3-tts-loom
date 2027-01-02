@@ -1,16 +1,17 @@
 // Copyright 2026 stellarmuppet
 // SPDX-License-Identifier: Apache-2.0
 //
-// Opt-in load-time weight policy (tts.weight_quant == 2): Talker 1.7B Q4_1-32,
-// Code Predictor 5L / codec_head / 0.6B Talker Q8-32.
+// Opt-in load-time weight policy (tts.weight_quant == 2): 1.7B only —
+// Talker 1.7B Q4_1-32, Code Predictor 5L / codec_head Q8-32.
+// (0.6B with tts.weight_quant >= 2 is rejected by speech_prepare_v2.)
 //   1. Performs the same 19 F32 codec conv transposes as weights.loom.
-//   2. On 1.7B, quantizes the 196 Talker 28L linear BF16 matrices into planar
+//   2. Quantizes the 196 Talker 28L linear BF16 matrices into planar
 //      Q4_1-32 ([Rows, Cols/2] packed u4 + [Rows, Cols/32] (scale, min) f16 =
 //      0.625 B/weight, exact 20/32 ratio = 31.25% of BF16 bytes).
 //   3. Quantizes the 52 remaining 1.7B linear matrices (Code Predictor 5L,
 //      code_predictor.lm_head.*, small_to_mtp_projection, talker.codec_head)
-//      — or all 247 linear matrices on 0.6B — into planar Q8-32 ([Rows, Cols]
-//      i8 codes + [Rows, Cols/32] f16 scales = 1.0625 B/weight).
+//      into planar Q8-32 ([Rows, Cols] i8 codes + [Rows, Cols/32] f16 scales =
+//      1.0625 B/weight).
 //   4. Leaves embeddings, norms, biases, speaker encoder, text_projection,
 //      and all other F32 speech-tokenizer weights untouched (returning 0).
 
@@ -97,7 +98,7 @@ func.def @stage_pack(%key: buffer, %root: buffer, %expected_bytes: i64) -> (i64)
   func.return %expected_bytes : i64
 }
 
-func.def @stage_q8_pack(%key: buffer, %root: buffer, %in_bytes: i64, %out_bytes: i64) -> (i64) {
+func.def @stage_linear_pack(%key: buffer, %root: buffer, %in_bytes: i64, %out_bytes: i64) -> (i64) {
   %source = scalar.constant 0 : i32
   %c0 = scalar.constant 0 : i64
   %align = scalar.constant 64 : i64
@@ -106,39 +107,14 @@ func.def @stage_q8_pack(%key: buffer, %root: buffer, %in_bytes: i64, %out_bytes:
   %meta, %actual_bytes = func.call @parameter(%source, %key, %c0, %key_len) : (i32, buffer, i64, i64) -> (buffer, i64)
   %ok = scalar.cmpi eq, %actual_bytes, %in_bytes : i64
   %cond = scalar.extui %ok : i1 to i32
-  %diag = buffer.constant utf8("Qwen3-TTS Q8 linear weight input byte length does not match expected BF16 shape") : buffer
+  %diag = buffer.constant utf8("Qwen3-TTS linear weight input byte length does not match expected 1.7B BF16 shape") : buffer
   func.call @require(%cond, %diag) : (i32, buffer)
   %in_off = func.call @input(%source, %key, %c0, %key_len, %c0, %in_bytes, %align) : (i32, buffer, i64, i64, i64, i64, i64) -> (i64)
   %st = func.call @stage(%root, %c0) : (buffer, i64) -> (i32)
   func.return %out_bytes : i64
 }
 
-func.def @stage_q8_pack_either(%key: buffer, %root_a: buffer, %in_a: i64, %out_a: i64, %root_b: buffer, %in_b: i64, %out_b: i64) -> (i64) {
-  %source = scalar.constant 0 : i32
-  %c0 = scalar.constant 0 : i64
-  %align = scalar.constant 64 : i64
-  %key_extent = buffer.length %key
-  %key_len = index.cast %key_extent : offset to i64
-  %meta, %actual_bytes = func.call @parameter(%source, %key, %c0, %key_len) : (i32, buffer, i64, i64) -> (buffer, i64)
-  %ok_a = scalar.cmpi eq, %actual_bytes, %in_a : i64
-  %ok_b = scalar.cmpi eq, %actual_bytes, %in_b : i64
-  %ok = scalar.ori %ok_a, %ok_b : i1
-  %cond = scalar.extui %ok : i1 to i32
-  %diag = buffer.constant utf8("Qwen3-TTS Q8 linear weight input byte length does not match expected 1.7B or 0.6B BF16 shape") : buffer
-  func.call @require(%cond, %diag) : (i32, buffer)
-  %res = scf.if %ok_a -> (i64) {
-    %in_off = func.call @input(%source, %key, %c0, %key_len, %c0, %in_a, %align) : (i32, buffer, i64, i64, i64, i64, i64) -> (i64)
-    %st = func.call @stage(%root_a, %c0) : (buffer, i64) -> (i32)
-    scf.yield %out_a : i64
-  } else {
-    %in_off = func.call @input(%source, %key, %c0, %key_len, %c0, %in_b, %align) : (i32, buffer, i64, i64, i64, i64, i64) -> (i64)
-    %st = func.call @stage(%root_b, %c0) : (buffer, i64) -> (i32)
-    scf.yield %out_b : i64
-  }
-  func.return %res : i64
-}
-
-func.def @prepare_q8_linear(%key: buffer) -> (i64) {
+func.def @prepare_linear(%key: buffer) -> (i64) {
   %c0 = scalar.constant 0 : i64
   %pfx_t = buffer.constant utf8("talker.model.layers.") : buffer
   %pfx_p = buffer.constant utf8("talker.code_predictor.model.layers.") : buffer
@@ -152,35 +128,29 @@ func.def @prepare_q8_linear(%key: buffer) -> (i64) {
   %sfx_d = buffer.constant utf8(".mlp.down_proj.weight") : buffer
   %sfx_w = buffer.constant utf8(".weight") : buffer
 
-  // 1. Talker Q/O: 1.7B Q4_1-32 [2048, 2048] (8388608 -> 2621440) or 0.6B Q8-32 (4194304 -> 2228224)
+  // 1. Talker Q/O: 1.7B Q4_1-32 [2048, 2048] (8388608 -> 2621440)
   %mt_q = func.call @has_affixes(%key, %pfx_t, %sfx_q) : (buffer, buffer, buffer) -> (i1)
   %mt_o = func.call @has_affixes(%key, %pfx_t, %sfx_o) : (buffer, buffer, buffer) -> (i1)
   %mt_qo = scalar.ori %mt_q, %mt_o : i1
   %r0 = scf.if %mt_qo -> (i64) {
-    %root_a = buffer.constant utf8("qwen_tts_pack_q4_4194304") : buffer
-    %in_a = scalar.constant 8388608 : i64
-    %out_a = scalar.constant 2621440 : i64
-    %root_b = buffer.constant utf8("qwen_tts_pack_q8_2097152") : buffer
-    %in_b = scalar.constant 4194304 : i64
-    %out_b = scalar.constant 2228224 : i64
-    %o = func.call @stage_q8_pack_either(%key, %root_a, %in_a, %out_a, %root_b, %in_b, %out_b) : (buffer, buffer, i64, i64, buffer, i64, i64) -> (i64)
+    %root = buffer.constant utf8("qwen_tts_pack_q4_4194304") : buffer
+    %inb = scalar.constant 8388608 : i64
+    %outb = scalar.constant 2621440 : i64
+    %o = func.call @stage_linear_pack(%key, %root, %inb, %outb) : (buffer, buffer, i64, i64) -> (i64)
     scf.yield %o : i64
   } else {
-    // 2. Talker K/V: 1.7B Q4_1-32 [1024, 2048] (4194304 -> 1310720) or 0.6B Q8-32 [1024, 1024] (2097152 -> 1114112)
+    // 2. Talker K/V: 1.7B Q4_1-32 [1024, 2048] (4194304 -> 1310720)
     %mt_k = func.call @has_affixes(%key, %pfx_t, %sfx_k) : (buffer, buffer, buffer) -> (i1)
     %mt_v = func.call @has_affixes(%key, %pfx_t, %sfx_v) : (buffer, buffer, buffer) -> (i1)
     %mt_kv = scalar.ori %mt_k, %mt_v : i1
     %r1 = scf.if %mt_kv -> (i64) {
-      %root_a = buffer.constant utf8("qwen_tts_pack_q4_2097152") : buffer
-      %in_a = scalar.constant 4194304 : i64
-      %out_a = scalar.constant 1310720 : i64
-      %root_b = buffer.constant utf8("qwen_tts_pack_q8_1048576") : buffer
-      %in_b = scalar.constant 2097152 : i64
-      %out_b = scalar.constant 1114112 : i64
-      %o = func.call @stage_q8_pack_either(%key, %root_a, %in_a, %out_a, %root_b, %in_b, %out_b) : (buffer, buffer, i64, i64, buffer, i64, i64) -> (i64)
+      %root = buffer.constant utf8("qwen_tts_pack_q4_2097152") : buffer
+      %inb = scalar.constant 4194304 : i64
+      %outb = scalar.constant 1310720 : i64
+      %o = func.call @stage_linear_pack(%key, %root, %inb, %outb) : (buffer, buffer, i64, i64) -> (i64)
       scf.yield %o : i64
     } else {
-      // 3. Predictor Q/O, Predictor lm_head.*, small_to_mtp_projection: 2097152 elems (4194304 -> 2228224)
+      // 3. Predictor Q/O, Predictor lm_head.*, small_to_mtp_projection: Q8-32 2097152 elems (4194304 -> 2228224)
       %mp_q = func.call @has_affixes(%key, %pfx_p, %sfx_q) : (buffer, buffer, buffer) -> (i1)
       %mp_o = func.call @has_affixes(%key, %pfx_p, %sfx_o) : (buffer, buffer, buffer) -> (i1)
       %mp_lm = func.call @has_affixes(%key, %pfx_lm, %sfx_w) : (buffer, buffer, buffer) -> (i1)
@@ -193,26 +163,23 @@ func.def @prepare_q8_linear(%key: buffer) -> (i64) {
         %root = buffer.constant utf8("qwen_tts_pack_q8_2097152") : buffer
         %inb = scalar.constant 4194304 : i64
         %outb = scalar.constant 2228224 : i64
-        %o = func.call @stage_q8_pack(%key, %root, %inb, %outb) : (buffer, buffer, i64, i64) -> (i64)
+        %o = func.call @stage_linear_pack(%key, %root, %inb, %outb) : (buffer, buffer, i64, i64) -> (i64)
         scf.yield %o : i64
       } else {
-        // 4. Talker MLP gate/up/down: 1.7B Q4_1-32 12582912 elems (25165824 -> 7864320) or 0.6B Q8-32 3145728 elems (6291456 -> 3342336)
+        // 4. Talker MLP gate/up/down: 1.7B Q4_1-32 12582912 elems (25165824 -> 7864320)
         %mt_g = func.call @has_affixes(%key, %pfx_t, %sfx_g) : (buffer, buffer, buffer) -> (i1)
         %mt_u = func.call @has_affixes(%key, %pfx_t, %sfx_u) : (buffer, buffer, buffer) -> (i1)
         %mt_d = func.call @has_affixes(%key, %pfx_t, %sfx_d) : (buffer, buffer, buffer) -> (i1)
         %mt_gu = scalar.ori %mt_g, %mt_u : i1
         %mt_mlp = scalar.ori %mt_gu, %mt_d : i1
         %r3 = scf.if %mt_mlp -> (i64) {
-          %root_a = buffer.constant utf8("qwen_tts_pack_q4_12582912") : buffer
-          %in_a = scalar.constant 25165824 : i64
-          %out_a = scalar.constant 7864320 : i64
-          %root_b = buffer.constant utf8("qwen_tts_pack_q8_3145728") : buffer
-          %in_b = scalar.constant 6291456 : i64
-          %out_b = scalar.constant 3342336 : i64
-          %o = func.call @stage_q8_pack_either(%key, %root_a, %in_a, %out_a, %root_b, %in_b, %out_b) : (buffer, buffer, i64, i64, buffer, i64, i64) -> (i64)
+          %root = buffer.constant utf8("qwen_tts_pack_q4_12582912") : buffer
+          %inb = scalar.constant 25165824 : i64
+          %outb = scalar.constant 7864320 : i64
+          %o = func.call @stage_linear_pack(%key, %root, %inb, %outb) : (buffer, buffer, i64, i64) -> (i64)
           scf.yield %o : i64
         } else {
-          // 5. Predictor K/V: [1024, 1024] (2097152 -> 1114112)
+          // 5. Predictor K/V: Q8-32 [1024, 1024] (2097152 -> 1114112)
           %mp_k = func.call @has_affixes(%key, %pfx_p, %sfx_k) : (buffer, buffer, buffer) -> (i1)
           %mp_v = func.call @has_affixes(%key, %pfx_p, %sfx_v) : (buffer, buffer, buffer) -> (i1)
           %mp_kv = scalar.ori %mp_k, %mp_v : i1
@@ -220,10 +187,10 @@ func.def @prepare_q8_linear(%key: buffer) -> (i64) {
             %root = buffer.constant utf8("qwen_tts_pack_q8_1048576") : buffer
             %inb = scalar.constant 2097152 : i64
             %outb = scalar.constant 1114112 : i64
-            %o = func.call @stage_q8_pack(%key, %root, %inb, %outb) : (buffer, buffer, i64, i64) -> (i64)
+            %o = func.call @stage_linear_pack(%key, %root, %inb, %outb) : (buffer, buffer, i64, i64) -> (i64)
             scf.yield %o : i64
           } else {
-            // 6. Predictor MLP gate/up/down: 3145728 elems (6291456 -> 3342336)
+            // 6. Predictor MLP gate/up/down: Q8-32 3145728 elems (6291456 -> 3342336)
             %mp_g = func.call @has_affixes(%key, %pfx_p, %sfx_g) : (buffer, buffer, buffer) -> (i1)
             %mp_u = func.call @has_affixes(%key, %pfx_p, %sfx_u) : (buffer, buffer, buffer) -> (i1)
             %mp_d = func.call @has_affixes(%key, %pfx_p, %sfx_d) : (buffer, buffer, buffer) -> (i1)
@@ -233,20 +200,17 @@ func.def @prepare_q8_linear(%key: buffer) -> (i64) {
               %root = buffer.constant utf8("qwen_tts_pack_q8_3145728") : buffer
               %inb = scalar.constant 6291456 : i64
               %outb = scalar.constant 3342336 : i64
-              %o = func.call @stage_q8_pack(%key, %root, %inb, %outb) : (buffer, buffer, i64, i64) -> (i64)
+              %o = func.call @stage_linear_pack(%key, %root, %inb, %outb) : (buffer, buffer, i64, i64) -> (i64)
               scf.yield %o : i64
             } else {
-              // 7. Talker codec_head: 1.7B [3072, 2048] (12582912 -> 6684672) or 0.6B [3072, 1024] (6291456 -> 3342336)
+              // 7. Talker codec_head: 1.7B Q8-32 [3072, 2048] (12582912 -> 6684672)
               %k_ch = buffer.constant utf8("talker.codec_head.weight") : buffer
               %m_ch = func.call @equals(%key, %k_ch) : (buffer, buffer) -> (i1)
               %r6 = scf.if %m_ch -> (i64) {
-                %root_a = buffer.constant utf8("qwen_tts_pack_q8_6291456") : buffer
-                %in_a = scalar.constant 12582912 : i64
-                %out_a = scalar.constant 6684672 : i64
-                %root_b = buffer.constant utf8("qwen_tts_pack_q8_3145728") : buffer
-                %in_b = scalar.constant 6291456 : i64
-                %out_b = scalar.constant 3342336 : i64
-                %o = func.call @stage_q8_pack_either(%key, %root_a, %in_a, %out_a, %root_b, %in_b, %out_b) : (buffer, buffer, i64, i64, buffer, i64, i64) -> (i64)
+                %root = buffer.constant utf8("qwen_tts_pack_q8_6291456") : buffer
+                %inb = scalar.constant 12582912 : i64
+                %outb = scalar.constant 6684672 : i64
+                %o = func.call @stage_linear_pack(%key, %root, %inb, %outb) : (buffer, buffer, i64, i64) -> (i64)
                 scf.yield %o : i64
               } else {
                 scf.yield %c0 : i64
@@ -377,8 +341,8 @@ func.def public @prepare_weight(%key: buffer) -> (i64) {
                       %out = func.call @stage_pack(%key, %root, %bytes) : (buffer, buffer, i64) -> (i64)
                       scf.yield %out : i64
                     } else {
-                      %q8 = func.call @prepare_q8_linear(%key) : (buffer) -> (i64)
-                      scf.yield %q8 : i64
+                      %lin = func.call @prepare_linear(%key) : (buffer) -> (i64)
+                      scf.yield %lin : i64
                     }
                     scf.yield %r9 : i64
                   }
