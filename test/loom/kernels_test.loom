@@ -620,12 +620,15 @@ check.case public @conv7_pack_tiled_d1_and_d9 {
   kernel.launch @test_conv7_ref_d9[%t70](%x70, %w_raw, %b, %a, %beta, %y70_d9_ref, %t70) : [index](tensor<70x64xf32>, tensor<32x64x7xf32>, tensor<32xf32>, tensor<32xf32>, tensor<32xf32>, tensor<70x32xf32>, index)
   kernel.launch @test_conv7_prod_d9[%t70](%x70, %w_pack, %b, %a, %beta, %y70_d9_prod, %t70) : [index](tensor<70x64xf32>, tensor<7x32x64xf32>, tensor<32xf32>, tensor<32xf32>, tensor<32xf32>, tensor<70x32xf32>, index)
   check.expect.approximate actual(%y70_d9_prod) expected(%y70_d9_ref) atol(1.0e-3) rtol(1.0e-3) nan(different) : tensor<70x32xf32>, tensor<70x32xf32>
-  // Only the last token is needed: from its tile on, the bits are those of the full run.
+  // Only the last token is needed: rows [0, 69) stay untouched and row 69 matches bitwise.
   %y70_d9_late = check.generate.fill value(-1.0) : tensor<70x32xf32>
+  %y70_d9_late_prefix_exp = check.generate.fill value(-1.0) : tensor<69x32xf32>
   kernel.launch @test_conv7_late_d9[%t70](%x70, %w_pack, %b, %a, %beta, %y70_d9_late, %t70) : [index](tensor<70x64xf32>, tensor<7x32x64xf32>, tensor<32xf32>, tensor<32xf32>, tensor<32xf32>, tensor<70x32xf32>, index)
-  %y70_d9_late_tail = check.tensor.view %y70_d9_late offset(8192) : tensor<70x32xf32> -> tensor<6x32xf32>
-  %y70_d9_prod_tail = check.tensor.view %y70_d9_prod offset(8192) : tensor<70x32xf32> -> tensor<6x32xf32>
-  check.expect.bitwise actual(%y70_d9_late_tail) expected(%y70_d9_prod_tail) : tensor<6x32xf32>
+  %y70_d9_late_prefix = check.tensor.view %y70_d9_late offset(0) : tensor<70x32xf32> -> tensor<69x32xf32>
+  check.expect.bitwise actual(%y70_d9_late_prefix) expected(%y70_d9_late_prefix_exp) : tensor<69x32xf32>
+  %y70_d9_late_tail = check.tensor.view %y70_d9_late offset(8832) : tensor<70x32xf32> -> tensor<1x32xf32>
+  %y70_d9_prod_tail = check.tensor.view %y70_d9_prod offset(8832) : tensor<70x32xf32> -> tensor<1x32xf32>
+  check.expect.bitwise actual(%y70_d9_late_tail) expected(%y70_d9_prod_tail) : tensor<1x32xf32>
   check.return
 }
 
