@@ -13,3 +13,7 @@ const Index tts_variant_type{0};
 [[loom::config("tts.model_size"),
   loom::where(loom::predicate::range(0, 1))]]
 const Index tts_model_size{0};
+
+[[loom::config("tts.decode_first_frames"),
+  loom::where(loom::predicate::range(1, 16))]]
+const Index tts_decode_first_frames{kDecodeFirstFrames};

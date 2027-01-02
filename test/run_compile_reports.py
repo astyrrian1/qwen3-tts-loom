@@ -105,7 +105,8 @@ def main():
         else:
             src = imported[src_name]
             extra = ["--config=tts.variant_type=0",
-                     "--config=tts.model_size=0"]
+                     "--config=tts.model_size=0",
+                     "--config=tts.decode_first_frames=8"]
             report = out / "control" / f"{stem}.json"
             artifact = out / "control" / f"{stem}.out"
             report.parent.mkdir(parents=True, exist_ok=True)

@@ -8,6 +8,7 @@
 
 #include "model.h"
 
+#include <loomcxx/atomic.h>
 #include <loomcxx/buffer.h>
 #include <loomcxx/fragment.h>
 #include <loomcxx/index.h>
@@ -22,7 +23,9 @@
 #include <stdfloat>
 
 using BFloat = std::bfloat16_t;
+using Float2 = float __attribute__((ext_vector_type(2)));
 using Float4 = float __attribute__((ext_vector_type(4)));
+using Int4 = int __attribute__((ext_vector_type(4)));
 using Float8 = float __attribute__((ext_vector_type(8)));
 using BFloat4 = std::bfloat16_t __attribute__((ext_vector_type(4)));
 using BFloat8 = std::bfloat16_t __attribute__((ext_vector_type(8)));
@@ -30,10 +33,15 @@ using BFloat16 = std::bfloat16_t __attribute__((ext_vector_type(16)));
 
 constexpr loom::amdgpu::target qwen_tts_gfx11_target{.kind = "gfx11-generic"};
 
-// Orders workgroup memory between the lanes of a workgroup.
 [[loom::inline]] void lds_wg_barrier() {
   loom::kernel::barrier<loom::memory_space::workgroup,
                         loom::atomic::scope::workgroup,
+                        loom::atomic::ordering::acq_rel>();
+}
+
+[[loom::inline]] void lds_wave_fence() {
+  loom::kernel::barrier<loom::memory_space::workgroup,
+                        loom::atomic::scope::subgroup,
                         loom::atomic::ordering::acq_rel>();
 }
 

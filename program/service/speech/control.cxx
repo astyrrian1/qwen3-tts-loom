@@ -189,6 +189,15 @@ static int variant_from_config() {
   return loom::index::cast<int>(tts_variant_type);
 }
 
+static int decode_first_frames_from_config() {
+  int frames = loom::index::cast<int>(tts_decode_first_frames);
+  if (frames < 1) return 1;
+  if (frames > static_cast<int>(kDecodeChunkFrames)) {
+    return static_cast<int>(kDecodeChunkFrames);
+  }
+  return frames;
+}
+
 // --- Voice upload -------------------------------------------------------
 
 [[loom::symbol("speech_prepare_voice_v2")]]
@@ -818,8 +827,16 @@ CompleteValue speech_complete_v2(Bytes model, Bytes state, Bytes plan,
     state_set(state, kStateFinished, finished);
     state_set(state, kStateFrameIndex, frame + 1);
     int pending = generated - decoded;
-    int target = decoded == 0 ? static_cast<int>(kDecodeFirstFrames)
-                              : static_cast<int>(kDecodeChunkFrames);
+    int first_frames = decode_first_frames_from_config();
+    int chunk_max = static_cast<int>(kDecodeChunkFrames);
+    int target = chunk_max;
+    if (decoded == 0) {
+      target = first_frames;
+    } else if (decoded < first_frames * 3 && first_frames * 2 < chunk_max) {
+      target = first_frames * 2;
+    } else if (decoded < first_frames * 7 && first_frames * 4 < chunk_max) {
+      target = first_frames * 4;
+    }
     bool need_decode =
         (finished != 0 && pending > 0) || (finished == 0 && pending >= target);
     if (need_decode) {

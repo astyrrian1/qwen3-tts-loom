@@ -22,6 +22,11 @@ static loom::kernel::configuration config_tts_1024() {
   QWEN_TTS_LAUNCH_1024();
 }
 
+static loom::kernel::configuration config_tts_single_wg() {
+  unsigned wg = loom::target::subgroup::size();
+  return {{1u, 1u, 1u}, {wg, 1u, 1u}};
+}
+
 [[loom::kernel(config_tts_1024), loom::symbol("tts_prefill_embed_tokens")]]
 void tts_prefill_embed_tokens(loom::type::buffer<unsigned char> work,
                               loom::type::buffer<const unsigned char> requests,
@@ -248,7 +253,7 @@ void tts_copy_vec2048(loom::type::buffer<const BFloat> input,
   }
 }
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_store_talker_input")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_store_talker_input")]]
 void tts_store_talker_input(loom::type::buffer<unsigned char> work,
                             loom::type::buffer<unsigned char> streams,
                             loom::type::buffer<const BFloat> input) {
@@ -266,7 +271,7 @@ void tts_store_talker_input(loom::type::buffer<unsigned char> work,
   }
 }
 
-[[loom::kernel(config_tts_1024),
+[[loom::kernel(config_tts_single_wg),
   loom::symbol("tts_copy_talker_input_from_stream")]]
 void tts_copy_talker_input_from_stream(
     loom::type::buffer<unsigned char> work,
@@ -286,7 +291,7 @@ void tts_copy_talker_input_from_stream(
   }
 }
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_store_past_hidden")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_store_past_hidden")]]
 void tts_store_past_hidden(loom::type::buffer<unsigned char> work,
                            loom::type::buffer<unsigned char> streams,
                            loom::type::buffer<const BFloat> input) {
@@ -307,7 +312,7 @@ void tts_store_past_hidden(loom::type::buffer<unsigned char> work,
 
 // --- Code predictor input / codec embedding assembly --------------------
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_build_pred_input")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_build_pred_input")]]
 void tts_build_pred_input(loom::type::buffer<unsigned char> work,
                           loom::type::buffer<unsigned char> streams,
                           loom::type::buffer<BFloat> output) {
@@ -346,7 +351,7 @@ void tts_build_pred_input(loom::type::buffer<unsigned char> work,
   }
 }
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_pred_embed_token")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_pred_embed_token")]]
 void tts_pred_embed_token(loom::type::buffer<unsigned char> work,
                           loom::type::buffer<unsigned char> streams,
                           loom::type::buffer<const BFloat> codec_weight,
@@ -381,7 +386,7 @@ void tts_pred_embed_token(loom::type::buffer<unsigned char> work,
   }
 }
 
-[[loom::kernel(config_tts_1024), loom::symbol("tts_sum_codec_embeddings")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_sum_codec_embeddings")]]
 void tts_sum_codec_embeddings(
     loom::type::buffer<unsigned char> work,
     loom::type::buffer<unsigned char> streams,
@@ -488,7 +493,7 @@ void tts_sum_codec_embeddings(
 
 // Store the embedding of the token just sampled into output[0] for the next
 // code-predictor frame.
-[[loom::kernel(config_tts_1024), loom::symbol("tts_store_output_embedding")]]
+[[loom::kernel(config_tts_single_wg), loom::symbol("tts_store_output_embedding")]]
 void tts_store_output_embedding(loom::type::buffer<unsigned char> work,
                                 loom::type::buffer<unsigned char> streams,
                                 loom::type::buffer<const BFloat> codec_weight,
@@ -564,38 +569,43 @@ struct PhiloxResult {
   return r.a & 0x7FFFFF;
 }
 
-// Portable scalar fallback (single lane per workgroup on CPU task target).
+// Portable scalar fallback core (operates directly on history/codes/output).
 template <int VocabN, bool TalkerMode>
-[[loom::inline]] void sampling_fallback_body(
-    loom::type::buffer<unsigned char> work,
-    loom::type::buffer<const unsigned char> requests,
-    loom::type::buffer<unsigned char> streams,
+[[loom::inline]] void sampling_fallback_core(
+    loom::type::buffer<int> history_buf, Offset history_off,
+    loom::type::buffer<int> codes_buf, Offset codes_off,
     loom::type::buffer<const BFloat> logits,
-    loom::type::buffer<unsigned char> output, int arg) {
-  Index row = work_row(work);
-  int frame_i = work_word(work, kWorkFrame);
+    loom::type::buffer<int> output_buf,
+    int frame_i, int greedy, int seed_lo, int seed_hi, int current, int arg) {
+  if (static_cast<Index>(loom::kernel::workitem::id.x) != Index{0}) {
+    return;
+  }
   Index frame = loom::index::cast(frame_i);
-  int greedy = payload_word(requests, row, kPayGreedy);
-  int seed_lo = payload_word(requests, row, kPaySeedLo);
-  int seed_hi = payload_word(requests, row, kPaySeedHi);
-  int current = work_word(work, kWorkCurrentToken);
   loom::assume(loom::predicate::range(frame, 0, kMaxFrames - 1));
-  Offset stream_row = loom::index::scale(row, Offset{kStreamBytes});
-  auto history = loom::buffer::view<loom::type::dynamic>(
-      loom::buffer::cast<int>(streams),
-      stream_row + Offset{kStreamHistoryOffset},
-      loom::type::indices{Index{kMaxFrames}});
-  auto codes = loom::buffer::view<loom::type::dynamic>(
-      loom::buffer::cast<int>(streams),
-      stream_row + Offset{kStreamCodesOffset},
-      loom::type::indices{Index{kMaxFrames * kCodebooks}});
+  auto history = loom::buffer::view<kMaxFrames>(history_buf, history_off, {});
+  auto codes = loom::buffer::view<kMaxFrames * kCodebooks>(codes_buf, codes_off, {});
   auto lv = loom::buffer::view<VocabN>(logits, {});
   float scores[VocabN];
   float topv[kSamplingTopK];
   int topi[kSamplingTopK];
+  bool seen_tbl[VocabN];
   if constexpr (TalkerMode) {
     if (arg == 1) {
       loom::view::store(current, history, frame);
+      for (int i = 0; i < VocabN; ++i) {
+        seen_tbl[i] = false;
+      }
+      for (int j = 0; j < frame_i; ++j) {
+        Index jj = loom::index::cast(j);
+        loom::assume(loom::predicate::range(jj, 0, kMaxFrames - 1));
+        int tok = loom::view::load(history, jj);
+        if (tok >= 0 && tok < VocabN) {
+          seen_tbl[tok] = true;
+        }
+      }
+      if (current >= 0 && current < VocabN) {
+        seen_tbl[current] = true;
+      }
     }
   }
   for (int i = 0; i < VocabN; ++i) {
@@ -607,24 +617,7 @@ template <int VocabN, bool TalkerMode>
       if (suppress) {
         v = -3.0e38f;
       } else if (arg == 1) {
-        bool seen = false;
-        for (int j = 0; j <= frame_i; ++j) {
-          Index jj = loom::index::cast(j);
-          loom::assume(loom::predicate::range(jj, 0, kMaxFrames - 1));
-          int tok = loom::view::load(history, jj);
-          if (tok == i) {
-            bool earlier = false;
-            for (int k = 0; k < j; ++k) {
-              Index kk = loom::index::cast(k);
-              loom::assume(loom::predicate::range(kk, 0, kMaxFrames - 1));
-              if (loom::view::load(history, kk) == i) {
-                earlier = true;
-              }
-            }
-            if (!earlier) seen = true;
-          }
-        }
-        if (seen) {
+        if (seen_tbl[i]) {
           if (v > 0.0f) v = v / kTalkerRepetitionPenalty;
           else v = v * kTalkerRepetitionPenalty;
         }
@@ -687,7 +680,7 @@ template <int VocabN, bool TalkerMode>
     chosen = pick;
   }
   if constexpr (TalkerMode) {
-    auto outv = loom::buffer::view<1>(loom::buffer::cast<int>(output), {});
+    auto outv = loom::buffer::view<1>(output_buf, {});
     loom::view::store(chosen, outv, Index{0});
     if (arg == 0) {
       loom::view::store(chosen, history, Index{0});
@@ -703,9 +696,9 @@ template <int VocabN, bool TalkerMode>
   }
 }
 
-// gfx11 wave32 path uses workgroup memory and barriers for parallel scoring.
+// Portable scalar fallback (single lane per workgroup on CPU task target).
 template <int VocabN, bool TalkerMode>
-[[loom::inline]] void sampling_wave_body(
+[[loom::inline]] void sampling_fallback_body(
     loom::type::buffer<unsigned char> work,
     loom::type::buffer<const unsigned char> requests,
     loom::type::buffer<unsigned char> streams,
@@ -713,66 +706,147 @@ template <int VocabN, bool TalkerMode>
     loom::type::buffer<unsigned char> output, int arg) {
   Index row = work_row(work);
   int frame_i = work_word(work, kWorkFrame);
-  Index frame = loom::index::cast(frame_i);
   int greedy = payload_word(requests, row, kPayGreedy);
   int seed_lo = payload_word(requests, row, kPaySeedLo);
   int seed_hi = payload_word(requests, row, kPaySeedHi);
   int current = work_word(work, kWorkCurrentToken);
-  loom::assume(loom::predicate::range(frame, 0, kMaxFrames - 1));
   Offset stream_row = loom::index::scale(row, Offset{kStreamBytes});
-  auto history = loom::buffer::view<loom::type::dynamic>(
-      loom::buffer::cast<int>(streams),
-      stream_row + Offset{kStreamHistoryOffset},
-      loom::type::indices{Index{kMaxFrames}});
-  auto codes = loom::buffer::view<loom::type::dynamic>(
-      loom::buffer::cast<int>(streams),
-      stream_row + Offset{kStreamCodesOffset},
-      loom::type::indices{Index{kMaxFrames * kCodebooks}});
+  auto streams_i = loom::buffer::cast<int>(streams);
+  auto out_buf = loom::buffer::cast<int>(output);
+  sampling_fallback_core<VocabN, TalkerMode>(
+      streams_i, stream_row + Offset{kStreamHistoryOffset},
+      streams_i, stream_row + Offset{kStreamCodesOffset},
+      logits, out_buf, frame_i, greedy, seed_lo, seed_hi, current, arg);
+}
+
+// gfx11 wave32 256-thread (8-wave) top-K sampler core. Every lane keeps its
+// 8 (Predictor) or 12 (Talker) scores in registers and the group finds the
+// top K by counting, in a fixed number of steps:
+//   1. The highest and the lowest of the 256 lane maxima span the bins. All of
+//      the top K lie in that span, because 256 scores reach its lower end.
+//   2. The lane maxima are counted per bin. The first bin at which the running
+//      count reaches K is the cut; at least K scores lie at or above it.
+//   3. All scores down to the cut go into a list, about 60 of the 2,048.
+//   4. The place of a listed score is the number of listed scores ahead of it:
+//      a higher score, or the same score with a lower id.
+// Inputs that do not fit (more than 256 listed scores, a span too small or too
+// large to divide by) take the search by K rounds instead. Both give the token IDs of
+// sampling_fallback_core bit for bit.
+template <int VocabN, bool TalkerMode>
+[[loom::inline]] void sampling_wave_core(
+    loom::type::buffer<int> history_buf, Offset history_off,
+    loom::type::buffer<int> codes_buf, Offset codes_off,
+    loom::type::buffer<const BFloat> logits,
+    loom::type::buffer<int> output_buf,
+    int frame_i, int greedy, int seed_lo, int seed_hi, int current, int arg) {
+  static_assert(VocabN % 256 == 0, "VocabN must be divisible by 256");
+  constexpr int kThreads = 256;
+  constexpr int kPerLane = VocabN / kThreads;
+  constexpr int kBins = 128;  // four per lane of a wave
+  constexpr float kNoScore = -3.0e38f;
+
+  Index frame = loom::index::cast(frame_i);
+  loom::assume(loom::predicate::range(frame, 0, kMaxFrames - 1));
+  auto history = loom::buffer::view<kMaxFrames>(history_buf, history_off, {});
+  auto codes = loom::buffer::view<kMaxFrames * kCodebooks>(codes_buf, codes_off, {});
   auto lv = loom::buffer::view<VocabN>(logits, {});
+
   Index lane = static_cast<Index>(loom::kernel::workitem::id.x);
-  Index lanes = static_cast<Index>(loom::kernel::workgroup::size.x);
+  unsigned lane_u = static_cast<unsigned>(loom::kernel::workitem::id.x);
+  loom::assume(loom::predicate::range(lane, 0, kThreads - 1));
+  Index sub_lane = static_cast<Index>(loom::kernel::subgroup::lane_id());
+  loom::assume(loom::predicate::range(sub_lane, 0, 31));
+
+  auto* topw_storage = loom::buffer::alloca<float,
+                                            loom::memory_space::workgroup,
+                                            16>(Index{64});
+  auto topw = loom::buffer::view<64>(topw_storage, {});
+  auto* topi_storage = loom::buffer::alloca<int,
+                                            loom::memory_space::workgroup,
+                                            16>(Index{64});
+  auto topi = loom::buffer::view<64>(topi_storage, {});
+  // Bins of lane maxima; the entry after them counts the listed scores.
+  auto* bins_storage = loom::buffer::alloca<int,
+                                            loom::memory_space::workgroup,
+                                            16>(Index{kThreads});
+  auto bins = loom::buffer::view<kThreads>(bins_storage, {});
+  auto* listv_storage = loom::buffer::alloca<float,
+                                             loom::memory_space::workgroup,
+                                             16>(Index{kThreads});
+  auto listv = loom::buffer::view<kThreads>(listv_storage, {});
+  auto* listi_storage = loom::buffer::alloca<int,
+                                             loom::memory_space::workgroup,
+                                             16>(Index{kThreads});
+  auto listi = loom::buffer::view<kThreads>(listi_storage, {});
+
+  constexpr int kSeenLen = TalkerMode ? VocabN : 1;
+  auto* seen_storage = loom::buffer::alloca<int,
+                                            loom::memory_space::workgroup,
+                                            16>(Index{kSeenLen});
+  auto seen_lds = loom::buffer::view<kSeenLen>(seen_storage, {});
+
+  float vals[kPerLane];
+  [[loom::unroll]]
+  for (int e = 0; e < kPerLane; ++e) {
+    Index i = lane + Index{e * kThreads};
+    loom::assume(loom::predicate::range(i, 0, VocabN - 1));
+    vals[e] = static_cast<float>(loom::view::load(lv, i));
+  }
+  int bits = sample_uniform_bits(seed_lo, seed_hi, TalkerMode ? 1 : (2 + arg),
+                                 frame_i, TalkerMode ? 0 : 1);
+
   if constexpr (TalkerMode) {
-    if (arg == 1 && lane == Index{0}) {
-      loom::view::store(current, history, frame);
+    if (arg == 1) {
+      static_assert(kMaxFrames % kThreads == 0, "history rows per lane");
+      [[loom::unroll]]
+      for (int e = 0; e < kPerLane; ++e) {
+        Index i = lane + Index{e * kThreads};
+        loom::assume(loom::predicate::range(i, 0, VocabN - 1));
+        loom::view::store(0, seen_lds, i);
+      }
+      lds_wg_barrier();
+      // All lanes only ever store 1, so their order does not matter.
+      [[loom::unroll]]
+      for (int h = 0; h < static_cast<int>(kMaxFrames / kThreads); ++h) {
+        Index j = lane + Index{h * kThreads};
+        loom::assume(loom::predicate::range(j, 0, kMaxFrames - 1));
+        if (j < frame) {
+          int tok = loom::view::load(history, j);
+          if (tok >= 0 && tok < VocabN) {
+            Index ti = loom::index::cast(tok);
+            loom::assume(loom::predicate::range(ti, 0, VocabN - 1));
+            loom::view::store(1, seen_lds, ti);
+          }
+        }
+      }
+      if (lane == Index{0}) {
+        loom::view::store(current, history, frame);
+        if (current >= 0 && current < VocabN) {
+          Index ci = loom::index::cast(current);
+          loom::assume(loom::predicate::range(ci, 0, VocabN - 1));
+          loom::view::store(1, seen_lds, ci);
+        }
+      }
+      lds_wg_barrier();
     }
   }
-  auto* scores_storage = loom::buffer::alloca<float,
-                                               loom::memory_space::workgroup,
-                                               16>(Index{VocabN});
-  auto scores = loom::buffer::view<VocabN>(scores_storage, {});
-  auto* topv_storage = loom::buffer::alloca<float,
-                                              loom::memory_space::workgroup,
-                                              16>(Index{64});
-  auto topv = loom::buffer::view<64>(topv_storage, {});
-  auto* topi_storage = loom::buffer::alloca<int,
-                                              loom::memory_space::workgroup,
-                                              16>(Index{64});
-  auto topi = loom::buffer::view<64>(topi_storage, {});
-  loom::kernel::workgroup::barrier();
-  for (Index i = lane; i < Index{VocabN}; i = i + lanes) {
-    loom::assume(loom::predicate::range(i, 0, VocabN - 1));
-    float v = bf16_round(static_cast<float>(loom::view::load(lv, i)));
-    int id = loom::index::cast<int>(i);
+
+  float lane_max = kNoScore;
+  unsigned lane_idx = static_cast<unsigned>(VocabN);
+  [[loom::unroll]]
+  for (int e = 0; e < kPerLane; ++e) {
+    float v = bf16_round(vals[e]);
+    unsigned id_u = lane_u + static_cast<unsigned>(e * kThreads);
+    int id = static_cast<int>(id_u);
     bool suppress = false;
     if constexpr (TalkerMode) {
       suppress = id >= 2048 && id != static_cast<int>(kCodecEosId);
       if (suppress) {
-        v = -3.0e38f;
+        v = kNoScore;
       } else if (arg == 1) {
-        bool seen = false;
-        for (Index j = Index{0}; j <= frame; j = j + Index{1}) {
-          loom::assume(loom::predicate::lt(j, Index{kMaxFrames}));
-          int tok = loom::view::load(history, j);
-          if (tok == id) {
-            bool earlier = false;
-            for (Index k = Index{0}; k < j; k = k + Index{1}) {
-              loom::assume(loom::predicate::lt(k, Index{kMaxFrames}));
-              if (loom::view::load(history, k) == id) earlier = true;
-            }
-            if (!earlier) seen = true;
-          }
-        }
-        if (seen) {
+        Index i = lane + Index{e * kThreads};
+        loom::assume(loom::predicate::range(i, 0, VocabN - 1));
+        if (loom::view::load(seen_lds, i) != 0) {
           if (v > 0.0f) v = v / kTalkerRepetitionPenalty;
           else v = v * kTalkerRepetitionPenalty;
         }
@@ -781,91 +855,166 @@ template <int VocabN, bool TalkerMode>
     if (greedy == 0 && !suppress) {
       v = v / kTalkerTemperature;
     }
-    loom::view::store(v, scores, i);
+    vals[e] = v;
+    if (v > lane_max) {
+      lane_max = v;
+      lane_idx = id_u;
+    }
   }
-  loom::kernel::workgroup::barrier();
-  int chosen = 0;
-  if (greedy != 0) {
-    float local_max = -3.0e38f;
-    for (Index i = lane; i < Index{VocabN}; i = i + lanes) {
-      loom::assume(loom::predicate::range(i, 0, VocabN - 1));
-      float v = loom::view::load(scores, i);
-      if (v > local_max) local_max = v;
-    }
-    float gmax = loom::kernel::workgroup::reduce::maxnumf(local_max);
-    unsigned local_idx = static_cast<unsigned>(VocabN);
-    for (Index i = lane; i < Index{VocabN}; i = i + lanes) {
-      loom::assume(loom::predicate::range(i, 0, VocabN - 1));
-      float v = loom::view::load(scores, i);
-      if (v == gmax) {
-        unsigned idx = static_cast<unsigned>(loom::index::cast<int>(i));
-        if (idx < local_idx) local_idx = idx;
-      }
-    }
-    unsigned best = loom::kernel::workgroup::reduce::minui(local_idx);
-    chosen = static_cast<int>(best);
-  } else {
-    for (int j = 0; j < kSamplingTopK; ++j) {
-      float local_max = -3.0e38f;
-      for (Index i = lane; i < Index{VocabN}; i = i + lanes) {
-        loom::assume(loom::predicate::range(i, 0, VocabN - 1));
-        float v = loom::view::load(scores, i);
-        if (v > local_max) local_max = v;
-      }
-      float gmax = loom::kernel::workgroup::reduce::maxnumf(local_max);
-      unsigned local_idx = static_cast<unsigned>(VocabN);
-      for (Index i = lane; i < Index{VocabN}; i = i + lanes) {
-        loom::assume(loom::predicate::range(i, 0, VocabN - 1));
-        float v = loom::view::load(scores, i);
-        if (v == gmax) {
-          unsigned idx = loom::index::cast<unsigned>(i);
-          if (idx < local_idx) local_idx = idx;
+
+  float gmax = loom::kernel::workgroup::reduce::maxnumf(lane_max);
+  bool ranked = false;
+  if (greedy == 0) {
+    loom::view::store(0, bins, lane);
+    loom::view::store(kNoScore, listv, lane);
+    lds_wg_barrier();
+    // 1. The span of the lane maxima. Outside these limits the factor below
+    // would not be a finite number, or a lane has no valid score.
+    float span = gmax - loom::kernel::workgroup::reduce::minnumf(lane_max);
+    if (span > 1.0e-30f && span < 1.0e30f) {
+      // 2. Count. The bin grows as the score falls, so a lower bin is a higher
+      // score. The factor stays below kBins at the lower end of the span.
+      float per_unit = static_cast<float>(kBins - 1) / span;
+      Index own_bin = loom::index::cast(
+          static_cast<int>((gmax - lane_max) * per_unit));
+      loom::assume(loom::predicate::range(own_bin, 0, kBins - 1));
+      loom::view::atomic::reduce<loom::atomic::kind::addi,
+                                 loom::atomic::ordering::relaxed,
+                                 loom::atomic::scope::workgroup>(1, bins, own_bin);
+      lds_wg_barrier();
+      Index first_bin = sub_lane * Index{4};
+      loom::assume(loom::predicate::range(first_bin, 0, kBins - 4));
+      Int4 count = loom::vector::load<Int4>(bins, loom::type::indices{first_bin});
+      int upto = loom::kernel::subgroup::scan::addi<
+          loom::kernel::scan_mode::exclusive>(count[0] + count[1] + count[2] +
+                                              count[3]);
+      int own_cut = kBins;
+      [[loom::unroll]]
+      for (int q = 0; q < 4; ++q) {
+        upto = upto + count[q];
+        if (upto >= kSamplingTopK && own_cut == kBins) {
+          own_cut = static_cast<int>(lane_u & 31u) * 4 + q;
         }
       }
-      unsigned best = loom::kernel::workgroup::reduce::minui(local_idx);
+      float limit = static_cast<float>(
+          loom::kernel::subgroup::reduce::minsi(own_cut) + 1);
+
+      // 3. List every score down to the cut.
+      [[loom::unroll]]
+      for (int e = 0; e < kPerLane; ++e) {
+        float v = vals[e];
+        if (v > kNoScore && (gmax - v) * per_unit < limit) {
+          int at = loom::view::atomic::rmw<loom::atomic::kind::addi,
+                                           loom::atomic::ordering::relaxed,
+                                           loom::atomic::scope::workgroup>(
+              1, bins, Index{kBins});
+          if (at < kThreads) {
+            Index slot = loom::index::cast(at);
+            loom::assume(loom::predicate::range(slot, 0, kThreads - 1));
+            loom::view::store(v, listv, slot);
+            loom::view::store(static_cast<int>(lane_u) + e * kThreads, listi, slot);
+          }
+        }
+      }
+      lds_wg_barrier();
+      int listed = loom::view::load(bins, Index{kBins});
+      ranked = listed <= kThreads;
+      if (ranked) {
+        // 4. One lane per listed score counts the scores ahead of it. Unused
+        // entries hold kNoScore, which is ahead of nothing.
+        int lane_i = static_cast<int>(lane_u);
+        if (lane_i < listed) {
+          float v = loom::view::load(listv, lane);
+          int id = loom::view::load(listi, lane);
+          int ahead = 0;
+          for (int j = 0; j < listed; j += 16) {
+            [[loom::unroll]]
+            for (int q = 0; q < 4; ++q) {
+              Index at = loom::index::cast(j + 4 * q);
+              loom::assume(loom::predicate::range(at, 0, kThreads - 4));
+              Float4 other_v = loom::vector::load<Float4>(listv, loom::type::indices{at});
+              Int4 other_i = loom::vector::load<Int4>(listi, loom::type::indices{at});
+              [[loom::unroll]]
+              for (int r = 0; r < 4; ++r) {
+                bool first = other_v[r] > v ||
+                             (other_v[r] == v && other_i[r] < id);
+                ahead = ahead + (first ? 1 : 0);
+              }
+            }
+          }
+          if (ahead < kSamplingTopK) {
+            Index place = loom::index::cast(ahead);
+            loom::assume(loom::predicate::range(place, 0, kSamplingTopK - 1));
+            loom::view::store(loom::scalar::approximate::expf(v - gmax), topw, place);
+            loom::view::store(id, topi, place);
+          }
+        }
+        lds_wg_barrier();
+      }
+    }
+  }
+  if (!ranked) {
+    // The search: one score per round, the highest one with the lowest id.
+    int rounds = (greedy != 0) ? 1 : kSamplingTopK;
+    for (int j = 0; j < rounds; ++j) {
+      float top = loom::kernel::workgroup::reduce::maxnumf(lane_max);
+      unsigned best = loom::kernel::workgroup::reduce::minui(
+          (lane_max == top) ? lane_idx : static_cast<unsigned>(VocabN));
+      if (best >= static_cast<unsigned>(VocabN)) {
+        best = 0u;
+      }
       if (lane == Index{0}) {
-        loom::view::store(gmax, topv, loom::index::cast(j));
-        loom::view::store(static_cast<int>(best), topi, loom::index::cast(j));
-        Index best_i = loom::index::cast(best);
-        loom::assume(loom::predicate::range(best_i, 0, VocabN - 1));
-        loom::view::store(-3.0e38f, scores, best_i);
+        Index place = loom::index::cast(j);
+        loom::assume(loom::predicate::range(place, 0, kSamplingTopK - 1));
+        loom::view::store(loom::scalar::approximate::expf(top - gmax), topw, place);
+        loom::view::store(static_cast<int>(best), topi, place);
       }
-      loom::kernel::workgroup::barrier();
-    }
-    if (lane == Index{0}) {
-      float max_v = -3.0e38f;
-      for (int j = 0; j < kSamplingTopK; ++j) {
-        float v = loom::view::load(topv, loom::index::cast(j));
-        if (v > max_v) max_v = v;
-      }
-      float sum = 0.0f;
-      for (int j = 0; j < kSamplingTopK; ++j) {
-        float v = loom::view::load(topv, loom::index::cast(j));
-        sum = sum + loom::scalar::approximate::expf(v - max_v);
-      }
-      int c0 = TalkerMode ? 1 : (2 + arg);
-      int c2 = TalkerMode ? 0 : 1;
-      int bits = sample_uniform_bits(seed_lo, seed_hi, c0, frame_i, c2);
-      float u = static_cast<float>(bits) * (1.0f / 8388608.0f);
-      float target = u * sum;
-      float cumulative = 0.0f;
-      int pick = loom::view::load(topi, Index{0});
-      bool found = false;
-      for (int j = 0; j < kSamplingTopK; ++j) {
-        float v = loom::view::load(topv, loom::index::cast(j));
-        float w = loom::scalar::approximate::expf(v - max_v);
-        cumulative = cumulative + w;
-        if (!found && cumulative >= target) {
-          pick = loom::view::load(topi, loom::index::cast(j));
-          found = true;
+      if ((best & 255u) == lane_u) {
+        lane_max = kNoScore;
+        lane_idx = static_cast<unsigned>(VocabN);
+        [[loom::unroll]]
+        for (int e = 0; e < kPerLane; ++e) {
+          unsigned id_u = lane_u + static_cast<unsigned>(e * kThreads);
+          if (id_u == best) {
+            vals[e] = kNoScore;
+          }
+          if (vals[e] > lane_max) {
+            lane_max = vals[e];
+            lane_idx = id_u;
+          }
         }
       }
-      chosen = pick;
     }
+  }
+  int chosen = 0;
+  if (lane == Index{0}) {
+    int place = 0;
+    if (greedy == 0) {
+      // The running sums give both the total and the place of the draw.
+      static_assert(kSamplingTopK % 2 == 0, "kSamplingTopK must be even");
+      float upto[kSamplingTopK];
+      float sum = 0.0f;
+      [[loom::unroll]]
+      for (int q = 0; q < kSamplingTopK / 2; ++q) {
+        Float2 w = loom::vector::load<Float2>(topw, loom::type::indices{Index{2 * q}});
+        upto[2 * q] = sum + w[0];
+        sum = upto[2 * q] + w[1];
+        upto[2 * q + 1] = sum;
+      }
+      float target = static_cast<float>(bits) * (1.0f / 8388608.0f) * sum;
+      [[loom::unroll]]
+      for (int k = 0; k < kSamplingTopK; ++k) {
+        int j = kSamplingTopK - 1 - k;  // the first place wins, so it is last
+        place = (upto[j] >= target) ? j : place;
+      }
+    }
+    Index pi = loom::index::cast(place);
+    loom::assume(loom::predicate::range(pi, 0, kSamplingTopK - 1));
+    chosen = loom::view::load(topi, pi);
   }
   if constexpr (TalkerMode) {
     if (lane == Index{0}) {
-      auto outv = loom::buffer::view<1>(loom::buffer::cast<int>(output), {});
+      auto outv = loom::buffer::view<1>(output_buf, {});
       loom::view::store(chosen, outv, Index{0});
       if (arg == 0) {
         loom::view::store(chosen, history, Index{0});
@@ -882,6 +1031,28 @@ template <int VocabN, bool TalkerMode>
       loom::view::store(chosen, codes, code_index);
     }
   }
+}
+
+template <int VocabN, bool TalkerMode>
+[[loom::inline]] void sampling_wave_body(
+    loom::type::buffer<unsigned char> work,
+    loom::type::buffer<const unsigned char> requests,
+    loom::type::buffer<unsigned char> streams,
+    loom::type::buffer<const BFloat> logits,
+    loom::type::buffer<unsigned char> output, int arg) {
+  Index row = work_row(work);
+  int frame_i = work_word(work, kWorkFrame);
+  int greedy = payload_word(requests, row, kPayGreedy);
+  int seed_lo = payload_word(requests, row, kPaySeedLo);
+  int seed_hi = payload_word(requests, row, kPaySeedHi);
+  int current = work_word(work, kWorkCurrentToken);
+  Offset stream_row = loom::index::scale(row, Offset{kStreamBytes});
+  auto streams_i = loom::buffer::cast<int>(streams);
+  auto out_buf = loom::buffer::cast<int>(output);
+  sampling_wave_core<VocabN, TalkerMode>(
+      streams_i, stream_row + Offset{kStreamHistoryOffset},
+      streams_i, stream_row + Offset{kStreamCodesOffset},
+      logits, out_buf, frame_i, greedy, seed_lo, seed_hi, current, arg);
 }
 
 LOOM_DEVICE LOOM_TEMPLATE_DECL("tts.sample_talker")
@@ -919,7 +1090,8 @@ void tts_sample_talker_wave32(
 
 static loom::kernel::configuration config_tts_sample() {
   unsigned wg = loom::target::subgroup::size();
-  return {{1u, 1u, 1u}, {wg, 1u, 1u}};
+  unsigned width = (wg == 32u) ? 256u : wg;
+  return {{1u, 1u, 1u}, {width, 1u, 1u}};
 }
 
 [[loom::kernel(config_tts_sample), loom::symbol("tts_sample_talker")]]
