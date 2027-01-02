@@ -57,6 +57,7 @@
         }
       ],
       "libraries": [
+        "program/model/vector_math.loom",
         {
           "path": "program/model/config.cxx",
           "format": "cxx",
@@ -127,12 +128,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },
@@ -237,12 +233,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },
@@ -293,12 +284,7 @@
           "tokenizers": {
             "text": {
               "path": "tokenizer.json",
-              "origin": {
-                "kind": "hf",
-                "repository": "Qwen/Qwen3-ASR-1.7B-hf",
-                "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3",
-                "path": "tokenizer.json"
-              },
+              "origin": "@tokenizer/tokenizer.json",
               "format": "huggingface-json"
             }
           },
@@ -320,10 +306,10 @@
       "variant": "custom-1.7b",
       "programs": "source",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
-        "weights_bytes": 4515582468,
+        "weights_bytes": 4515695644,
         "workload": "Original BF16 talker and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
       },
       "request": {
@@ -341,10 +327,10 @@
       "variant": "voicedesign-1.7b",
       "programs": "source",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
-        "weights_bytes": 4515582468,
+        "weights_bytes": 4515695644,
         "workload": "Original BF16 talker and F32 speech-tokenizer parameters; request rows, KV caches, and decode workspace excluded."
       },
       "request": {
@@ -362,10 +348,10 @@
       "variant": "base-1.7b",
       "programs": "source",
       "execution": {
-        "pending_requests": 4
+        "pending_requests": 2
       },
       "memory": {
-        "weights_bytes": 4539584644,
+        "weights_bytes": 4539706836,
         "workload": "Original BF16 talker + speaker-encoder and F32 speech-tokenizer parameters; request rows, KV caches, decode workspace, and upload scratch excluded."
       },
       "request": {

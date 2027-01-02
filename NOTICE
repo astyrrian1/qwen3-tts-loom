@@ -38,3 +38,42 @@ The package targets the Loom speech service ABI 2 from `ROCm/hrx-system` at
 in [ROCm/hrx-system#4255](https://github.com/ROCm/hrx-system/issues/4255)).
 New files in this repository are published under Apache-2.0; adapted files
 from other packages keep their original headers.
+
+## Third-party Loom kernel patterns and references
+
+Referenced third-party MIT-licensed Loom kernel designs (no source code copied
+verbatim; re-implemented in C++ in this package's kernel sources where
+applicable):
+
+- **`loom-fun/loom-skills`** (MIT License) @ `115655e` —
+  `skills/loom-port-llm/starter/mv_rows.py`: one-row-per-wave launch layout
+  pattern.
+- **`ROCm/hrx-loom-library`** (MIT License) @ `fd76ddce` —
+  `motif/tensor/linear_tiled.loom`: workgroup-memory tiled weight-loading
+  pattern for prefill products.
+- **`loom-fun/openbmb-MiniCPM-V-4.7-1B-F16-loom`** (MIT License) @
+  `aa28b5a33c6efb9841a93663dce774bd1c3230f3` — `@g_gemm_f16_store`: referenced
+  alongside `linear_tiled.loom` for the workgroup-memory tiled prefill
+  weight-loading design. License declared as `license: mit` in the repository's
+  `README.md` YAML frontmatter / Hugging Face model card metadata; the
+  underlying base model `openbmb/MiniCPM-V-4.7-1B-gguf` is Apache-2.0.
+
+### MIT License (applies to MIT-licensed referenced projects above)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

@@ -39,7 +39,7 @@ template <loom::type::size_type DimN>
       BFloat8 xv = loom::vector::load<BFloat8>(
           iv, loom::type::indices{token, channel});
       Float8 xf = loom::convert<Float8>(xv);
-      sq8 = loom::vector::fmaf(xf, xf, sq8);
+      sq8 = vector_fmaf(xf, xf, sq8);
     }
     float partial = loom::vector::reduce::addf(sq8, 0.0f);
     float sq_sum = loom::kernel::workgroup::reduce::addf(partial);
@@ -458,7 +458,7 @@ void qwen_tts_dec_attn_weights(loom::type::buffer<unsigned char> work,
             kv, loom::type::indices{Index{1}, kv_head, j, d0});
         Float4 vf = loom::convert<Float4>(vraw);
         Float4 pv = p;
-        acc = loom::vector::fmaf(vf, pv, acc);
+        acc = vector_fmaf(vf, pv, acc);
       }
       BFloat4 packed = loom::convert<BFloat4>(acc);
       loom::vector::store(packed, ov, loom::type::indices{token, ch});
@@ -633,7 +633,7 @@ void qwen_tts_decode_attn_stage1_wave32(
                                         d0});
             Float4 vf = loom::convert<Float4>(vraw);
             Float4 pv = p;
-            acc = loom::vector::fmaf(vf, pv, acc);
+            acc = vector_fmaf(vf, pv, acc);
           }
         }
         for (Index s = full * Index{8}; s < block_len; s = s + Index{1}) {
@@ -643,7 +643,7 @@ void qwen_tts_decode_attn_stage1_wave32(
               kv, loom::type::indices{Index{1}, kv_head, block_start + s, d0});
           Float4 vf = loom::convert<Float4>(vraw);
           Float4 pv = p;
-          acc = loom::vector::fmaf(vf, pv, acc);
+          acc = vector_fmaf(vf, pv, acc);
         }
         loom::vector::store(acc, po,
                             loom::type::indices{head, block, d0});

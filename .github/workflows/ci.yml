@@ -1,0 +1,145 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  guardrails:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Repo portability, license, schema, and hardware-constant guardrails
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import re
+          import subprocess
+          import sys
+
+          root = pathlib.Path(".")
+          errors = []
+
+          if (root / "AGENTS.md").exists():
+              errors.append("AGENTS.md must not be committed in model repos")
+
+          notice_path = root / "NOTICE"
+          if notice_path.is_file():
+              notice = notice_path.read_text(encoding="utf-8", errors="ignore")
+              mit_refs = ("hrx-loom-library", "loom-skills", "MiniCPM-V-4.7-1B-F16-loom")
+              for ref in mit_refs:
+                  if re.search(rf"{re.escape(ref)}\s*`?\s*\(\s*(?:Apache|GPL|LGPL|BSD|unlicensed)", notice, re.IGNORECASE):
+                      errors.append(f"NOTICE misattributes MIT upstream {ref}")
+              if re.search(r"license\s+text[^.\n]*not\s+recorded", notice, re.IGNORECASE):
+                  errors.append("NOTICE contains an unverified/missing license entry")
+
+          # Verify model.json <-> model.json.lock 1:1 parity and execution/memory contract.
+          card = json.loads((root / "model.json").read_text(encoding="utf-8"))
+          lock = json.loads((root / "model.json.lock").read_text(encoding="utf-8"))
+          if lock.get("schema_version") != 2:
+              errors.append(f"model.json.lock: expected schema_version 2, got {lock.get('schema_version')}")
+          card_origins = card.get("origins", {})
+          lock_origins = lock.get("origins", {})
+          if set(card_origins.keys()) != set(lock_origins.keys()):
+              errors.append(
+                  f"origin key mismatch between model.json and model.json.lock: "
+                  f"only_card={sorted(set(card_origins)-set(lock_origins))}, "
+                  f"only_lock={sorted(set(lock_origins)-set(card_origins))}"
+              )
+          for key in sorted(set(card_origins.keys()) & set(lock_origins.keys())):
+              c_orig = card_origins[key]
+              l_req = lock_origins[key].get("requested", {})
+              l_res = lock_origins[key].get("resolved", {})
+              if c_orig != l_req or l_res.get("revision") != c_orig.get("revision"):
+                  errors.append(f"origin mismatch for {key}: card={c_orig} lock={lock_origins[key]}")
+          card_assets = set()
+          for vdata in card.get("variants", {}).values():
+              sp = vdata["services"]["speech"]
+              for f in sp["parameters"]["model"]["files"]:
+                  card_assets.add(f["origin"])
+              for t in sp["tokenizers"].values():
+                  card_assets.add(t["origin"])
+              for voice in sp["voices"].values():
+                  card_assets.add(voice["file"]["path"])
+          lock_files = {f["origin"]: f["size"] for f in lock.get("files", [])}
+          if card_assets != set(lock_files.keys()):
+              errors.append(
+                  f"asset parity mismatch between model.json and model.json.lock: "
+                  f"missing_in_lock={sorted(card_assets - set(lock_files))}, "
+                  f"unused_in_lock={sorted(set(lock_files) - card_assets)}"
+              )
+          prepare_src = (root / "program/service/speech/prepare.cxx").read_text(encoding="utf-8")
+          m_cap = re.search(r"(\d+)\s*,\s*//\s*request_capacity", prepare_src)
+          if not m_cap:
+              errors.append("could not parse request_capacity from prepare.cxx")
+          else:
+              req_cap = int(m_cap.group(1))
+              for pname, preset in card.get("presets", {}).items():
+                  pending = preset.get("execution", {}).get("pending_requests")
+                  if pending != req_cap:
+                      errors.append(f"preset {pname}: pending_requests={pending} != request_capacity={req_cap}")
+                  sp = card["variants"][preset["variant"]]["services"]["speech"]
+                  if sp.get("config", {}).get("tts.weight_quant", 0) == 0:
+                      expected_wb = sum(lock_files[f["origin"]] for f in sp["parameters"]["model"]["files"] if f["origin"] in lock_files)
+                      actual_wb = preset.get("memory", {}).get("weights_bytes")
+                      if actual_wb != expected_wb:
+                          errors.append(f"preset {pname}: weights_bytes={actual_wb} != lock raw sum={expected_wb}")
+
+          binary_ext = {".png", ".jpg", ".jpeg", ".gif", ".npy", ".npz", ".bin", ".vmfb", ".wav", ".gguf", ".safetensors", ".pt", ".pth", ".onnx", ".o", ".so", ".a", ".pdf"}
+          patterns = [
+              ("hardcoded Linux home path", re.compile(r"/home/[A-Za-z0-9._-]+/")),
+              ("hardcoded macOS home path", re.compile(r"/Users/[A-Za-z0-9._-]+/")),
+              ("private LAN IP", re.compile(r"\b192\.168\.\d+\.\d+\b")),
+              ("temp lockfile path", re.compile(r"/tmp/[A-Za-z0-9._-]+\.lock\b")),
+              ("stale 16 MB MALL constant", re.compile(r"\b16\s*(?:MiB|MB)\s+MALL\b", re.IGNORECASE)),
+          ]
+
+          tracked = subprocess.check_output(["git", "ls-files"], text=True).splitlines()
+          for rel in tracked:
+              if rel.startswith(".github/workflows/"):
+                  continue
+              p = root / rel
+              if not p.is_file() or p.suffix.lower() in binary_ext or p.stat().st_size > 2_000_000:
+                  continue
+              txt = p.read_text(encoding="utf-8", errors="ignore")
+              for label, pat in patterns:
+                  if pat.search(txt):
+                      errors.append(f"{rel}: contains {label}")
+
+          for rel in tracked:
+              p = root / rel
+              if not p.is_file():
+                  continue
+              if rel in ("model.json", "model.json.lock") or (rel.startswith("bench/") and rel.endswith(".json")):
+                  try:
+                      json.loads(p.read_text(encoding="utf-8"))
+                  except Exception as exc:
+                      errors.append(f"{rel}: invalid JSON ({exc})")
+              elif rel.startswith("bench/") and rel.endswith(".jsonl"):
+                  for idx, line in enumerate(p.read_text(encoding="utf-8").splitlines(), 1):
+                      if line.strip():
+                          try:
+                              obj = json.loads(line)
+                              if not isinstance(obj, dict):
+                                  errors.append(f"{rel}:{idx}: expected JSON object")
+                          except Exception as exc:
+                              errors.append(f"{rel}:{idx}: invalid JSONL ({exc})")
+
+          if errors:
+              for e in errors:
+                  print(f"ERROR: {e}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Guardrails passed ({len(tracked)} tracked files checked).")
+          PY
+
+      - name: Run CPU unit tests
+        run: |
+          HOME=$(mktemp -d) PYTHONPATH=test python3 -m unittest test_card_files

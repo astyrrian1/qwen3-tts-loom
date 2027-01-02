@@ -1,0 +1,153 @@
+{
+  "schema_version": 2,
+  "scope": "assets",
+  "origins": {
+    "checkpoint_base": {
+      "requested": {
+        "kind": "hf",
+        "repository": "Qwen/Qwen3-TTS-12Hz-1.7B-Base",
+        "revision": "fd4b254389122332181a7c3db7f27e918eec64e3"
+      },
+      "resolved": {
+        "revision": "fd4b254389122332181a7c3db7f27e918eec64e3"
+      }
+    },
+    "checkpoint_custom": {
+      "requested": {
+        "kind": "hf",
+        "repository": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+        "revision": "0c0e3051f131929182e2c023b9537f8b1c68adfe"
+      },
+      "resolved": {
+        "revision": "0c0e3051f131929182e2c023b9537f8b1c68adfe"
+      }
+    },
+    "checkpoint_design": {
+      "requested": {
+        "kind": "hf",
+        "repository": "Qwen/Qwen3-TTS-12Hz-1.7B-VoiceDesign",
+        "revision": "5ecdb67327fd37bb2e042aab12ff7391903235d3"
+      },
+      "resolved": {
+        "revision": "5ecdb67327fd37bb2e042aab12ff7391903235d3"
+      }
+    },
+    "tokenizer": {
+      "requested": {
+        "kind": "hf",
+        "repository": "Qwen/Qwen3-ASR-1.7B-hf",
+        "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3"
+      },
+      "resolved": {
+        "revision": "bcd2b5b7f32b480ab5790554cfa8347f246a14f3"
+      }
+    }
+  },
+  "files": [
+    {
+      "origin": "@checkpoint_base/model.safetensors",
+      "size": 3857413744,
+      "sha256": "38fc7fc51c5e776e840414b6fd443962e9411b9654888fd7913e4da643cb857c"
+    },
+    {
+      "origin": "@checkpoint_base/speech_tokenizer/model.safetensors",
+      "size": 682293092,
+      "sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"
+    },
+    {
+      "origin": "@checkpoint_custom/model.safetensors",
+      "size": 3833402552,
+      "sha256": "38b1d5971bdbd982b561cccec982669a53b0537c3cf5e9bd4778ed07bb2f5137"
+    },
+    {
+      "origin": "@checkpoint_custom/speech_tokenizer/model.safetensors",
+      "size": 682293092,
+      "sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"
+    },
+    {
+      "origin": "@checkpoint_design/model.safetensors",
+      "size": 3833402552,
+      "sha256": "391e8db219f292c515297cdceeb43e4eae67cdde35fa57e79a6a8a532fca0522"
+    },
+    {
+      "origin": "@checkpoint_design/speech_tokenizer/model.safetensors",
+      "size": 682293092,
+      "sha256": "836b7b357f5ea43e889936a3709af68dfe3751881acefe4ecf0dbd30ba571258"
+    },
+    {
+      "origin": "@tokenizer/tokenizer.json",
+      "size": 11429653,
+      "sha256": "fe1fad59be22a41ee293363fcf95fdedbc7c93f3b49270b1d2e18bd1399a7a05"
+    },
+    {
+      "origin": "voice/base/reference.wav",
+      "size": 119084,
+      "sha256": "5e8f8abae7779e168cea72bd014098706e886971b807748824461860cbeebe49"
+    },
+    {
+      "origin": "voice/custom/aiden.wav",
+      "size": 46,
+      "sha256": "373da905a61eb0ea0b0fe1c7adc8fa738afc90a8ceb9661057231dc5a4664bbe"
+    },
+    {
+      "origin": "voice/custom/dylan.wav",
+      "size": 46,
+      "sha256": "d2901f3b921995a7712c2de884899a6e0de8cf23bfac4d9f3ac7846e8a27be64"
+    },
+    {
+      "origin": "voice/custom/eric.wav",
+      "size": 46,
+      "sha256": "f8e1d2a4530acec6692cce32a31017f2ce4bd9f88c5ec97e1ade83559ac20282"
+    },
+    {
+      "origin": "voice/custom/ono_anna.wav",
+      "size": 46,
+      "sha256": "93907bbb71d4ce0034ee531a6d633496a6f39018f9fde2d4e7efefd885a47127"
+    },
+    {
+      "origin": "voice/custom/ryan-zh.wav",
+      "size": 46,
+      "sha256": "a5e53dbf4c5e33ec5e33bf79c81bc2c8b7ea21d2a4c7d31db7b5be97b06d9fd0"
+    },
+    {
+      "origin": "voice/custom/ryan.wav",
+      "size": 46,
+      "sha256": "57af06b1328297a3c51cdcba524db683bebb2a15d4cf49d8affcfae6d24c134f"
+    },
+    {
+      "origin": "voice/custom/serena.wav",
+      "size": 46,
+      "sha256": "ab2ed350df1442725cb70599cacf12eda49e2f980a0ba09bfcac98cc783019a6"
+    },
+    {
+      "origin": "voice/custom/sohee.wav",
+      "size": 46,
+      "sha256": "e3691372cb90db99a5b5416abb58e0bef504b5053980bb96f3bb497e5521b512"
+    },
+    {
+      "origin": "voice/custom/uncle_fu.wav",
+      "size": 46,
+      "sha256": "ab8dbad3eaca8f6f61d9422aadc047248d3276d7d0a9d1f202204837ee65b6ac"
+    },
+    {
+      "origin": "voice/custom/vivian-zh.wav",
+      "size": 46,
+      "sha256": "68189bba77ca0fe9c0783cc78737756eaa393cee9672e6ac56362be88bf0824a"
+    },
+    {
+      "origin": "voice/custom/vivian.wav",
+      "size": 46,
+      "sha256": "acb9e72d20662d8259ec266e3060b7264b3bbeb074b1ee50fb58120a149951da"
+    },
+    {
+      "origin": "voice/design/design-zh.wav",
+      "size": 46,
+      "sha256": "acb9e72d20662d8259ec266e3060b7264b3bbeb074b1ee50fb58120a149951da"
+    },
+    {
+      "origin": "voice/design/design.wav",
+      "size": 46,
+      "sha256": "ab2ed350df1442725cb70599cacf12eda49e2f980a0ba09bfcac98cc783019a6"
+    }
+  ]
+}

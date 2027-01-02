@@ -682,6 +682,11 @@ BatchValue speech_prepare_batch_v2(Bytes model, Bytes tags, Bytes ranges,
   Bytes payload = alloc_bytes(length);
   copy_into(payload, 0, as_const(packed), offset, length);
   int stage_index = read_i32(as_const(payload), kWorkStage * 4);
+  check_valid(stage_index >= 0 &&
+                  (static_cast<long long>(stage_index) + 1LL) * 8 <=
+                      byte_length(as_const(tags)),
+              loom::buffer::constant(
+                  "Qwen3-TTS packed work stage index out of bounds"));
   long long stage_tag =
       read_i64(as_const(tags), static_cast<long long>(stage_index) * 8);
   check_valid(stage_tag == static_cast<long long>(stage_index),

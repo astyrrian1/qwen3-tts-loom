@@ -66,9 +66,25 @@ tools/                           checkpoint/tokenizer verification helpers
 
 ## Requirements
 
-- Loom tooling from `stellarmuppet/hrx-system` `main` @ `ad1e21cf40` (C++
-  frontend + command programs). On this dev host the tip tools are in
-  `/home/stella/workspace/venvs/hrx-serve/bin`.
+- **Loom tools:** `hrx-loom 0.3.1.dev0`, built from source from
+  [ROCm/hrx-system](https://github.com/ROCm/hrx-system) commit `ca2bea57`
+  (release `0.3.0` on PyPI is too old for this package; a published
+  `hrx-loom >= 0.3.1` wheel can be used once released). This builds the wheel
+  with the C++ importer enabled and installs it into `~/loom/.venv`:
+
+  ```sh
+  git clone https://github.com/ROCm/hrx-system
+  cd hrx-system
+  git checkout ca2bea57
+  bazelisk build --config=loom-sdk --config=loom-importer-cxx --config=opt //loom/packaging/python:wheel
+  python3 -m venv ~/loom/.venv
+  ~/loom/.venv/bin/pip install 'bazel-bin/loom/packaging/python/hrx_loom-*.whl[hf]'
+  ```
+
+  See the [porting notes](docs/porting-notes.md#building-with-the-upstream-sdk-2026-12-30)
+  for why `program/model/vector_math.loom` is needed on upstream `ca2bea57`.
+  The historical W7900 numbers below come from `stellarmuppet/hrx-system`
+  `main` @ `ad1e21cf40`.
 - Verified Qwen3-TTS 12 Hz checkpoints at the pinned revisions (HF cache or
   `/archive` copy; never commit weights). For direct local serving place
   symlinks/copies next to `model.json` as git-ignored paths:
@@ -83,8 +99,7 @@ tools/                           checkpoint/tokenizer verification helpers
 ## Serving
 
 ```sh
-BIN=/home/stella/workspace/venvs/hrx-serve/bin
-cd /home/stella/media-hub-ws/sources/qwen3-tts-loom
+BIN=~/loom/.venv/bin
 
 # GPU (W7900, GPU 1 only; wrap the lifecycle in gpu-lock when working in the workspace)
 "$BIN/loom-serve" --device=amdgpu://1 --pool_backing=elastic \
@@ -117,7 +132,8 @@ curl --fail-with-body http://127.0.0.1:18080/v1/audio/speech \
   --output clone.pcm
 ```
 
-`loom-fetch model.json --preset=custom --output=./installed` materializes a
+`loom-fetch model.json --preset=custom --output=./installed` verifies digests
+against `model.json.lock` (schema v2, 3 upstream presets) and materializes a
 relocatable card with the pinned HF weights/tokenizer and card voices; the
 materialized card serves with `loom-serve --model=./installed/model.json
 --preset=custom` (verified with `--materialize=share` on GPU 1: 27 files,
@@ -150,7 +166,7 @@ On the dev host run with tip tools (use the workspace `gpu-lock` for GPU
 runs; CPU runs do not take the lock):
 
 ```sh
-BIN=/home/stella/workspace/venvs/hrx-serve/bin
+BIN=~/loom/.venv/bin
 python3 test/run_compile_reports.py --loom-bin-dir=$BIN
 python3 test/run_loom_unit.py --loom-bin-dir=$BIN --device=task
 python3 test/run_loom_unit.py --loom-bin-dir=$BIN --device=amdgpu://1 --sanitizer=access
@@ -196,7 +212,7 @@ different host can do.
 - **GPU runtime config:** 204 W board-power cap per card, runtime PM disabled;
   weights served from the verified local checkpoint copy
 - **Toolchain:** `stellarmuppet/hrx-system` `main` @ `ad1e21cf40`, staged
-  tools in `/home/stella/workspace/venvs/hrx-serve/bin`; package commit
+  tools staged from that build; package commit
   `7e5977c` (post optimization pass 3); native BF16 talker/predictor and
   native F32 speech-tokenizer decoder (no quantization)
 

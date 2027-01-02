@@ -1,0 +1,11 @@
+// Vector operations that the SDK has, but that its C++ importer cannot name.
+
+func.def public inline @qwen_tts_fmaf4(%a: vector<4xf32>, %b: vector<4xf32>, %c: vector<4xf32>) -> (vector<4xf32>) {
+  %sum = vector.fmaf %a, %b, %c : vector<4xf32>
+  func.return %sum : vector<4xf32>
+}
+
+func.def public inline @qwen_tts_fmaf8(%a: vector<8xf32>, %b: vector<8xf32>, %c: vector<8xf32>) -> (vector<8xf32>) {
+  %sum = vector.fmaf %a, %b, %c : vector<8xf32>
+  func.return %sum : vector<8xf32>
+}

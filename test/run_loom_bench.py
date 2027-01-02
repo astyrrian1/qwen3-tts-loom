@@ -2,8 +2,9 @@
 """Run isolated production-shape Qwen3-TTS kernel benchmarks.
 
 Imports program/model/commands.cxx (which includes the talker/linear/codec
-kernels), appends the benchmark cases from test/loom/bench_kernels.loom, and
-invokes loom-benchmark with dispatch_complete timing.
+kernels), merges program/model/vector_math.loom into it, appends the benchmark
+cases from test/loom/bench_kernels.loom, and invokes loom-benchmark with
+dispatch_complete timing.
 """
 
 import argparse
@@ -54,7 +55,13 @@ def main():
         shutil.copy2(fixture, fixture_dir / fixture.name)
     body = (ROOT / "test/loom/bench_kernels.loom").read_text()
     merged = out_dir / "bench_merged.loom"
-    merged.write_text(imported.read_text() + "\n" + body + "\n")
+    subprocess.run([
+        tool(args.loom_bin_dir, "loom-link"), "--mode=merge", str(imported),
+        str(ROOT / "program/model/vector_math.loom"), "--to=text",
+        f"--output={merged}",
+    ], check=True, cwd=ROOT)
+    with merged.open("a") as file:
+        file.write("\n" + body + "\n")
 
     output_path = pathlib.Path(args.output)
     if not output_path.is_absolute():

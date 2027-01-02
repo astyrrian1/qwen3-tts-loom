@@ -21,6 +21,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 LIBRARIES = {
     "kernels": [
         "test/loom/test_kernels.cxx",
+        "program/model/vector_math.loom",
     ],
 }
 
@@ -53,7 +54,6 @@ def main():
         resolved = shutil.which(name)
         if resolved:
             candidates.append(pathlib.Path(resolved))
-        candidates.append(pathlib.Path("/home/stella/workspace/venvs/hrx-serve/bin") / name)
         candidates.append(ROOT.parent.parent / ".venv" / "bin" / name)
         for candidate in candidates:
             if candidate.exists():
