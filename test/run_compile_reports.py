@@ -38,7 +38,7 @@ def main():
                         help="folder of the Loom tools; default: LOOM_BIN_DIR, then PATH")
     parser.add_argument("--out", default=str(ROOT / "scratch" / "compile_reports"))
     parser.add_argument("--workers", type=int, default=8)
-    parser.add_argument("--targets", default="x86:avx2,amdgpu:gfx11-generic")
+    parser.add_argument("--targets", default="x86:avx512,x86:avx2,amdgpu:gfx11-generic")
     parser.add_argument("--skip-control", action="store_true")
     parser.add_argument("--skip-variants", action="store_true")
     args = parser.parse_args()
@@ -129,7 +129,8 @@ def main():
     ]
     if not args.skip_control:
         for model_size in (0, 1):
-            for variant_type in (0, 2):
+            variants = (0, 1, 2) if model_size == 0 else (0, 2)
+            for variant_type in variants:
                 tag = f"core_m{model_size}_v{variant_type}"
                 for root, src in control_roots:
                     jobs.append(("control", root, "vm:core", tag,
@@ -137,7 +138,8 @@ def main():
                                  imported[src], (model_size, variant_type, 0)))
         # speech_prepare_v2 for weight_quant in {0, 1, 2, 3, 4} (wq=0 covered above)
         for model_size in (0, 1):
-            for variant_type in (0, 2):
+            variants = (0, 1, 2) if model_size == 0 else (0, 2)
+            for variant_type in variants:
                 for wq in (1, 2, 3, 4):
                     jobs.append(("control", "speech_prepare_v2", "vm:core",
                                  f"core_m{model_size}_v{variant_type}_wq{wq}",
@@ -184,7 +186,7 @@ def main():
         res = run(cmd)
         err_path.write_text(res.stdout + res.stderr)
         ok = (res.returncode == 0 and
-              not re.search(r"(?i)warning:|error:", res.stdout + res.stderr))
+              not re.search(r"(?i)\b(?:warning|error):", res.stdout + res.stderr))
         return (kind, root, target, ok, res.returncode,
                 res.stdout + res.stderr)
 

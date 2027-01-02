@@ -136,10 +136,11 @@ void test_c16p4_pack_c7_f32_96x96x7(loom::type::buffer<float> dst,
   Index total = Index{7 * 96 * 96};
   for (Index idx = grid_index(); idx < total; idx = idx + grid_stride()) {
     loom::assume(loom::predicate::lt(idx, total));
-    Index ci = idx % Index{96};
+    // No %: matches pack_conv7_f32_body to avoid x86:avx512 BACKEND/005.
     Index rem = idx / Index{96};
-    Index co = rem % Index{96};
+    Index ci = idx - rem * Index{96};
     Index kk = rem / Index{96};
+    Index co = rem - kk * Index{96};
     loom::assume(loom::predicate::range(ci, 0, 95));
     loom::assume(loom::predicate::range(co, 0, 95));
     loom::assume(loom::predicate::range(kk, 0, 6));
@@ -155,10 +156,11 @@ void test_c16p4_pack_tc_f32_192x96x6(loom::type::buffer<float> dst,
   Index total = Index{6 * 96 * 192};
   for (Index idx = grid_index(); idx < total; idx = idx + grid_stride()) {
     loom::assume(loom::predicate::lt(idx, total));
-    Index ci = idx % Index{192};
+    // No %: matches pack_transconv_f32_body to avoid x86:avx512 BACKEND/005.
     Index rem = idx / Index{192};
-    Index co = rem % Index{96};
+    Index ci = idx - rem * Index{192};
     Index kk = rem / Index{96};
+    Index co = rem - kk * Index{96};
     loom::assume(loom::predicate::range(ci, 0, 191));
     loom::assume(loom::predicate::range(co, 0, 95));
     loom::assume(loom::predicate::range(kk, 0, 5));
