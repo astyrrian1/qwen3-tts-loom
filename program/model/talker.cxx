@@ -967,6 +967,25 @@ void qwen_tts_dec_decode_attn_stage2(
 
 // --- Fused single-token Q/KV RMSNorm + RoPE + KV-store + GQA Attention ---
 
+#ifndef QWEN_TTS_ATTN_VARIANT
+#define QWEN_TTS_ATTN_VARIANT 1
+#endif
+#if QWEN_TTS_ATTN_VARIANT != 0 && QWEN_TTS_ATTN_VARIANT != 1
+#error "QWEN_TTS_ATTN_VARIANT must be 0 or 1"
+#endif
+
+// Matches definition attribute required by loom-import-cxx LOWERING/059.
+[[loom::device, loom::inline, loom::symbol("qwen_tts_r3_qkv_rope_attn_decode_wave32")]]
+void qwen_tts_r3_qkv_rope_attn_decode_wave32(
+    loom::type::buffer<unsigned char> work,
+    loom::type::buffer<const BFloat> q_in,
+    loom::type::buffer<const BFloat> k_in,
+    loom::type::buffer<const BFloat> v_in,
+    loom::type::buffer<const BFloat> q_norm_weight,
+    loom::type::buffer<const BFloat> k_norm_weight,
+    loom::type::buffer<unsigned char> streams, Offset layer_offset,
+    loom::type::buffer<BFloat> output, int pos_arg);
+
 LOOM_DEVICE LOOM_TEMPLATE_DECL("qwen_tts.qkv_rope_attn_decode")
 void qwen_tts_qkv_rope_attn_decode_impl(
     loom::type::buffer<unsigned char> work,
@@ -978,6 +997,24 @@ void qwen_tts_qkv_rope_attn_decode_impl(
     loom::type::buffer<unsigned char> streams, Offset layer_offset,
     loom::type::buffer<BFloat> output, int pos_arg);
 
+#if QWEN_TTS_ATTN_VARIANT == 1
+LOOM_DEVICE LOOM_TEMPLATE_DEF(qwen_tts_qkv_rope_attn_decode_impl)
+[[loom::priority(20)]]
+void qwen_tts_qkv_rope_attn_decode_wave32(
+    loom::type::buffer<unsigned char> work,
+    loom::type::buffer<const BFloat> q_in,
+    loom::type::buffer<const BFloat> k_in,
+    loom::type::buffer<const BFloat> v_in,
+    loom::type::buffer<const BFloat> q_norm_weight,
+    loom::type::buffer<const BFloat> k_norm_weight,
+    loom::type::buffer<unsigned char> streams, Offset layer_offset,
+    loom::type::buffer<BFloat> output, int pos_arg)
+    [[loom::where(loom::target::subgroup::size() == 32u)]] {
+  qwen_tts_r3_qkv_rope_attn_decode_wave32(
+      work, q_in, k_in, v_in, q_norm_weight, k_norm_weight, streams,
+      layer_offset, output, pos_arg);
+}
+#elif QWEN_TTS_ATTN_VARIANT == 0
 LOOM_DEVICE LOOM_TEMPLATE_DEF(qwen_tts_qkv_rope_attn_decode_impl)
 [[loom::priority(20)]]
 void qwen_tts_qkv_rope_attn_decode_wave32(
@@ -1284,6 +1321,7 @@ void qwen_tts_qkv_rope_attn_decode_wave32(
     loom::vector::store(out_bf, ov, loom::type::indices{Index{0}, obase + d0});
   }
 }
+#endif
 
 LOOM_DEVICE LOOM_TEMPLATE_DEF(qwen_tts_qkv_rope_attn_decode_impl)
 [[loom::priority(1)]]
@@ -1454,7 +1492,11 @@ void qwen_tts_qkv_rope_attn_decode_fallback(
 static loom::kernel::configuration config_qkv_rope_attn_decode() {
   unsigned wg = loom::target::subgroup::size();
   if (wg == 32u) {
+#if QWEN_TTS_ATTN_VARIANT == 1
+    return {{static_cast<unsigned>(kDecoderHeads), 1u, 1u}, {128u, 1u, 1u}};
+#else
     return {{static_cast<unsigned>(kDecoderKvHeads), 1u, 1u}, {256u, 1u, 1u}};
+#endif
   }
   return {{static_cast<unsigned>(kDecoderKvHeads), 1u, 1u}, {wg, 1u, 1u}};
 }

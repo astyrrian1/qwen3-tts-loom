@@ -152,6 +152,81 @@ jobs:
           print(f"Guardrails passed ({len(tracked)} tracked files checked).")
           PY
 
+      - name: Split-TU r3_kernels.cxx ABI, ordering, and bench-link checks
+        run: |
+          python3 - <<'PY'
+          import json
+          import pathlib
+          import re
+          import sys
+
+          root = pathlib.Path(".")
+          errors = []
+
+          card = json.loads((root / "model.json").read_text(encoding="utf-8"))
+          libs = [
+              e if isinstance(e, str) else e["path"]
+              for e in card["programs"]["source"]["libraries"]
+          ]
+          expected_order = [
+              "program/model/vector_math.loom",
+              "program/model/config.cxx",
+              "program/model/r3_kernels.cxx",
+              "program/model/commands.cxx",
+          ]
+          if libs != expected_order:
+              errors.append(f"model.json libraries order mismatch: {libs} != {expected_order}")
+
+          r3_src = (root / "program/model/r3_kernels.cxx").read_text(encoding="utf-8")
+          exports = re.findall(r'\[\[([^\]]*loom::symbol\("(qwen_tts_r3_[A-Za-z0-9_]+)"\)[^\]]*)\]\]', r3_src)
+          if len(exports) != 5:
+              errors.append(f"r3_kernels.cxx: expected 5 exported symbols, found {len(exports)}")
+          export_attrs = {}
+          for attrs, sym in exports:
+              has_inline = "loom::inline" in attrs
+              export_attrs[sym] = has_inline
+              if "loom::device" not in attrs:
+                  errors.append(f"r3_kernels.cxx: exported {sym} missing loom::device")
+              # Only subgroup::reduce helper requires loom::inline (LOWERING/059).
+              if has_inline and sym != "qwen_tts_r3_qkv_rope_attn_decode_wave32":
+                  errors.append(f"r3_kernels.cxx: unexpected loom::inline on {sym}")
+              if not has_inline and sym == "qwen_tts_r3_qkv_rope_attn_decode_wave32":
+                  errors.append(f"r3_kernels.cxx: {sym} requires loom::inline for LOWERING/059")
+
+          # Check caller declarations match exported symbol names and qualifiers.
+          declared = {}
+          for rel in ("program/model/linear.cxx", "program/model/talker.cxx", "test/loom/test_kernels.cxx"):
+              src = (root / rel).read_text(encoding="utf-8")
+              for attrs, sym in re.findall(r'\[\[([^\]]*loom::symbol\("(qwen_tts_r3_[A-Za-z0-9_]+)"\)[^\]]*)\]\]', src):
+                  declared[sym] = "loom::inline" in attrs
+          if declared != export_attrs:
+              errors.append(f"r3_kernels symbol/qualifier parity mismatch: exports={sorted(export_attrs.items())} decls={sorted(declared.items())}")
+
+          bench_src = (root / "test/run_loom_bench.py").read_text(encoding="utf-8")
+          if "--mode=merge" in bench_src or "--to=text" in bench_src:
+              errors.append("test/run_loom_bench.py must use --mode=link --to=bc (not --mode=merge --to=text)")
+          if "--mode=link" not in bench_src or "--to=bc" not in bench_src or "--library={imported}" not in bench_src or "--library={r3_imported}" not in bench_src:
+              errors.append("test/run_loom_bench.py missing split-TU --mode=link --library={imported} --library={r3_imported} --to=bc invocation")
+
+          if errors:
+              for e in errors:
+                  print(f"ERROR: {e}", file=sys.stderr)
+              sys.exit(1)
+          print(f"Split-TU checks passed ({len(export_attrs)} exports verified).")
+          PY
+
       - name: Run CPU unit tests
         run: |
           HOME=$(mktemp -d) PYTHONPATH=test python3 -m unittest test_card_files test_weights_policy
+
+      - name: Split-TU Loom compile, link, and CPU unit checks (when Loom tools installed)
+        run: |
+          if [ -n "${LOOM_BIN_DIR:-}" ] || command -v loom-import-cxx >/dev/null 2>&1; then
+            python3 test/run_compile_reports.py
+            python3 test/run_loom_unit.py --device=task
+          elif [ "${LOOM_REQUIRE_SPLIT_TU:-0}" = "1" ]; then
+            echo "ERROR: LOOM_REQUIRE_SPLIT_TU=1 but loom-import-cxx is not available" >&2
+            exit 1
+          else
+            echo "SKIP: Loom SDK tools not installed on runner; static split-TU checks passed above."
+          fi

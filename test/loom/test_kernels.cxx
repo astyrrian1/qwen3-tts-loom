@@ -582,3 +582,115 @@ void test_gemv_o_ref(loom::type::buffer<const BFloat> input,
                      loom::type::buffer<BFloat> output, Index tokens) {
   test_linear_scalar_ref<2048, 2048, 2>(input, weight, aux, output, tokens);
 }
+
+// --- Round 1-3 prefill (split r3_kernels.cxx library) + Cody-Waite RoPE ---
+
+[[loom::device, loom::symbol("qwen_tts_r3_rope_sincos_cw")]]
+Float2 qwen_tts_r3_rope_sincos_cw(float ang);
+
+#define TEST_PREFILL_VAR_WRAP(SYM, BODY)                                      \
+  LOOM_DEVICE LOOM_TEMPLATE_DECL("tts." #SYM)                                 \
+  void SYM##_impl(Index rows, Index cols, Index has_bias, Index epilogue,     \
+                  loom::type::buffer<const BFloat> input,                     \
+                  loom::type::buffer<const BFloat> weight,                    \
+                  loom::type::buffer<const BFloat> bias,                      \
+                  loom::type::buffer<const BFloat> aux,                       \
+                  loom::type::buffer<BFloat> output, Index tokens);           \
+  LOOM_DEVICE LOOM_TEMPLATE_DEF(SYM##_impl)                                   \
+  [[loom::priority(1)]]                                                       \
+  void SYM##_fb(Index rows, Index cols, Index has_bias, Index epilogue,       \
+                loom::type::buffer<const BFloat> input,                       \
+                loom::type::buffer<const BFloat> weight,                      \
+                loom::type::buffer<const BFloat> bias,                        \
+                loom::type::buffer<const BFloat> aux,                         \
+                loom::type::buffer<BFloat> output, Index tokens) {            \
+    linear_scalar_dynamic(rows, cols, has_bias, epilogue, input, weight,      \
+                          bias, aux, output, tokens);                         \
+  }                                                                           \
+  LOOM_DEVICE LOOM_TEMPLATE_DEF(SYM##_impl)                                   \
+  [[loom::target(qwen_tts_gfx11_target), loom::priority(20)]]                 \
+  void SYM##_w32(Index rows, Index cols, Index has_bias, Index epilogue,      \
+                 loom::type::buffer<const BFloat> input,                      \
+                 loom::type::buffer<const BFloat> weight,                     \
+                 loom::type::buffer<const BFloat> bias,                       \
+                 loom::type::buffer<const BFloat> aux,                        \
+                 loom::type::buffer<BFloat> output, Index tokens)             \
+      [[loom::where(loom::target::subgroup::size() == 32u)]] {                \
+    BODY;                                                                     \
+  }                                                                           \
+  [[loom::kernel(test_config_scalar_lin), loom::symbol(#SYM)]]                \
+  void SYM(loom::type::buffer<const BFloat> input,                            \
+           loom::type::buffer<const BFloat> weight,                           \
+           loom::type::buffer<const BFloat> aux,                              \
+           loom::type::buffer<BFloat> output, Index tokens) {                 \
+    loom::assume(loom::predicate::range(tokens, 32, 128));                    \
+    loom::template_apply<SYM##_impl>(Index{128}, Index{256}, Index{0},        \
+                                     Index{2}, input, weight, weight, aux,    \
+                                     output, tokens);                         \
+  }
+
+TEST_PREFILL_VAR_WRAP(
+    test_prefill_l2order_o,
+    if (tokens <= Index{32}) {
+      wmma_linear_dynamic<2>(rows, cols, has_bias, epilogue, input, weight,
+                             bias, aux, output, tokens);
+    } else if (tokens <= Index{64}) {
+      qwen_tts_r3_wmma_linear_wide_stream(rows, cols, has_bias, epilogue,
+                                          input, weight, bias, aux, output,
+                                          tokens);
+    } else {
+      qwen_tts_r3_wmma_linear_wide_l2order(rows, cols, has_bias, epilogue,
+                                           input, weight, bias, aux, output,
+                                           tokens);
+    })
+
+TEST_PREFILL_VAR_WRAP(
+    test_prefill_r3_o,
+    if (tokens <= Index{32}) {
+      wmma_linear_dynamic<2>(rows, cols, has_bias, epilogue, input, weight,
+                             bias, aux, output, tokens);
+    } else if (tokens <= Index{64} || tokens > Index{96}) {
+      qwen_tts_r3_wmma_linear_wide_stream(rows, cols, has_bias, epilogue,
+                                          input, weight, bias, aux, output,
+                                          tokens);
+    } else {
+      qwen_tts_r3_wmma_linear_wide_m96(rows, cols, has_bias, epilogue, input,
+                                       weight, bias, aux, output, tokens);
+    })
+
+[[loom::kernel(test_config_scalar_lin),
+  loom::symbol("test_prefill_var_ref_o")]]
+void test_prefill_var_ref_o(loom::type::buffer<const BFloat> input,
+                            loom::type::buffer<const BFloat> weight,
+                            loom::type::buffer<const BFloat> aux,
+                            loom::type::buffer<BFloat> output, Index tokens) {
+  loom::assume(loom::predicate::range(tokens, 32, 128));
+  linear_scalar_dynamic(Index{128}, Index{256}, Index{0}, Index{2}, input,
+                        weight, weight, aux, output, tokens);
+}
+
+#undef TEST_PREFILL_VAR_WRAP
+
+// Verifies qwen_tts_r3_rope_sincos_cw (from standalone r3_kernels.cxx) matches
+// scalar sinf/cosf after BF16 rounding across all 65,536 (pos in [0..1023],
+// i in [0..63]) pairs.
+[[loom::kernel(test_config_one), loom::symbol("test_rope_sincos_cw_bounds")]]
+void test_rope_sincos_cw_bounds(loom::type::buffer<int> mismatches) {
+  auto mv = loom::buffer::view<1>(mismatches, {});
+  int bad = 0;
+  for (int pos = 0; pos < 1024; ++pos) {
+    float pos_f = static_cast<float>(pos);
+    for (int i = 0; i < 64; ++i) {
+      float freq = loom::scalar::expf(
+          -0.21586735246819178f * static_cast<float>(i));
+      float ang = pos_f * freq;
+      Float2 got = qwen_tts_r3_rope_sincos_cw(ang);
+      float got_s = bf16_round(got[0]);
+      float got_c = bf16_round(got[1]);
+      float ref_s = bf16_round(loom::scalar::sinf(ang));
+      float ref_c = bf16_round(loom::scalar::cosf(ang));
+      if (got_s != ref_s || got_c != ref_c) bad = bad + 1;
+    }
+  }
+  loom::view::store(bad, mv, Index{0});
+}

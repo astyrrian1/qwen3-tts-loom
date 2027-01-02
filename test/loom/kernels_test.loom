@@ -34,6 +34,10 @@ kernel.decl @qwen_tts_dec_qkv_rope_attn_decode() launch(%work: buffer, %q: buffe
 kernel.decl @qwen_tts_dec_qkv_rope_attn_m2() launch(%work: buffer, %q: buffer, %k: buffer, %v: buffer, %qn: buffer, %kn: buffer, %streams: buffer, %off: offset, %out: buffer)
 kernel.decl @qwen_tts_dec_attn_weights() launch(%work: buffer, %q: buffer, %streams: buffer, %off: offset, %aw: buffer, %tok: i32, %pos: i32)
 kernel.decl @qwen_tts_dec_attn_values() launch(%work: buffer, %aw: buffer, %streams: buffer, %off: offset, %out: buffer, %tok: i32, %pos: i32)
+kernel.decl @test_prefill_var_ref_o(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_prefill_l2order_o(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_prefill_r3_o(%tokens: index) launch(%input: buffer, %weight: buffer, %aux: buffer, %output: buffer, %tokens: index)
+kernel.decl @test_rope_sincos_cw_bounds() launch(%mismatches: buffer)
 kernel.decl @test_check_snake_skip_768() launch(%actual: buffer, %full: buffer, %first: i32, %tokens: i32, %mismatches: buffer)
 kernel.decl @qwen_tts_pack_tc_kernel_1024x1024x2() launch(%output: buffer, %input: buffer)
 kernel.decl @qwen_tts_pack_tc_kernel_1536x768x16() launch(%output: buffer, %input: buffer)
@@ -870,5 +874,138 @@ check.case public @pass5_fused_qkv_rope_attn_decode_and_m2 {
   kernel.launch @qwen_tts_dec_decode_attn_stage2[](%work, %streams_ref, %off0, %po, %pmax, %psum, %aw1, %a33_ref, %pos33) : [](tensor<64xi8>, tensor<4194304xi8>, offset, tensor<32768xf32>, tensor<256xf32>, tensor<256xf32>, tensor<16384xf32>, tensor<1x2048xbf16>, i32)
   kernel.launch @qwen_tts_dec_qkv_rope_attn_decode[](%work, %q1, %k1, %v1, %qn, %kn, %streams_prod, %off0, %a33_prod, %pos33) : [](tensor<64xi8>, tensor<1x2048xbf16>, tensor<1x1024xbf16>, tensor<1x1024xbf16>, tensor<128xbf16>, tensor<128xbf16>, tensor<4194304xi8>, offset, tensor<1x2048xbf16>, i32)
   check.expect.approximate actual(%a33_prod) expected(%a33_ref) atol(1.5e-2) rtol(1.5e-2) nan(different) : tensor<1x2048xbf16>, tensor<1x2048xbf16>
+  check.return
+}
+
+// Boundary check for Round 1-3 prefill routing across 32, 33, 64, 65, 84, 96,
+// 97, 103, and 128 tokens (in-place residual add, no double-store), including
+// test_prefill_l2order_o across 64, 65, 84, 96, 103, and 128 tokens.
+check.case public @prefill_r3_boundaries {
+  %x = check.generate.fill value(0.0) : tensor<128x256xbf16>
+  %w = check.generate.fill value(0.0) : tensor<128x256xbf16>
+  %res = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  %nx = check.literal value(32768) : index
+  %nr = check.literal value(16384) : index
+  %s1 = check.literal value(19) : i32
+  %s2 = check.literal value(29) : i32
+  %s3 = check.literal value(39) : i32
+  kernel.launch @test_fill_pseudo_bf16[%nx](%x, %nx, %s1) : [index](tensor<128x256xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nx](%w, %nx, %s2) : [index](tensor<128x256xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nr](%res, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+
+  %t32 = check.literal value(32) : index
+  %ref32 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  %out32 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%nr](%ref32, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nr](%out32, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_prefill_var_ref_o[%t32](%x, %w, %res, %ref32, %t32) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  kernel.launch @test_prefill_r3_o[%t32](%x, %w, %out32, %out32, %t32) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  check.expect.approximate actual(%out32) expected(%ref32) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<128x128xbf16>, tensor<128x128xbf16>
+
+  %t33 = check.literal value(33) : index
+  %ref33 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  %out33 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%nr](%ref33, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nr](%out33, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_prefill_var_ref_o[%t33](%x, %w, %res, %ref33, %t33) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  kernel.launch @test_prefill_r3_o[%t33](%x, %w, %out33, %out33, %t33) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  check.expect.approximate actual(%out33) expected(%ref33) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<128x128xbf16>, tensor<128x128xbf16>
+
+  %t64 = check.literal value(64) : index
+  %ref64 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  %out64 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%nr](%ref64, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nr](%out64, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_prefill_var_ref_o[%t64](%x, %w, %res, %ref64, %t64) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  kernel.launch @test_prefill_r3_o[%t64](%x, %w, %out64, %out64, %t64) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  check.expect.approximate actual(%out64) expected(%ref64) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<128x128xbf16>, tensor<128x128xbf16>
+
+  %t65 = check.literal value(65) : index
+  %ref65 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  %out65 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%nr](%ref65, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nr](%out65, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_prefill_var_ref_o[%t65](%x, %w, %res, %ref65, %t65) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  kernel.launch @test_prefill_r3_o[%t65](%x, %w, %out65, %out65, %t65) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  check.expect.approximate actual(%out65) expected(%ref65) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<128x128xbf16>, tensor<128x128xbf16>
+
+  %t84 = check.literal value(84) : index
+  %ref84 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  %out84 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%nr](%ref84, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nr](%out84, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_prefill_var_ref_o[%t84](%x, %w, %res, %ref84, %t84) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  kernel.launch @test_prefill_r3_o[%t84](%x, %w, %out84, %out84, %t84) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  check.expect.approximate actual(%out84) expected(%ref84) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<128x128xbf16>, tensor<128x128xbf16>
+
+  %t96 = check.literal value(96) : index
+  %ref96 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  %out96 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%nr](%ref96, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nr](%out96, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_prefill_var_ref_o[%t96](%x, %w, %res, %ref96, %t96) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  kernel.launch @test_prefill_r3_o[%t96](%x, %w, %out96, %out96, %t96) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  check.expect.approximate actual(%out96) expected(%ref96) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<128x128xbf16>, tensor<128x128xbf16>
+
+  %t97 = check.literal value(97) : index
+  %ref97 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  %out97 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%nr](%ref97, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nr](%out97, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_prefill_var_ref_o[%t97](%x, %w, %res, %ref97, %t97) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  kernel.launch @test_prefill_r3_o[%t97](%x, %w, %out97, %out97, %t97) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  check.expect.approximate actual(%out97) expected(%ref97) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<128x128xbf16>, tensor<128x128xbf16>
+
+  %t103 = check.literal value(103) : index
+  %ref103 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  %out103 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%nr](%ref103, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nr](%out103, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_prefill_var_ref_o[%t103](%x, %w, %res, %ref103, %t103) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  kernel.launch @test_prefill_r3_o[%t103](%x, %w, %out103, %out103, %t103) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  check.expect.approximate actual(%out103) expected(%ref103) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<128x128xbf16>, tensor<128x128xbf16>
+
+  %t128 = check.literal value(128) : index
+  %ref128 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  %out128 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%nr](%ref128, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_fill_pseudo_bf16[%nr](%out128, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_prefill_var_ref_o[%t128](%x, %w, %res, %ref128, %t128) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  kernel.launch @test_prefill_r3_o[%t128](%x, %w, %out128, %out128, %t128) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  check.expect.approximate actual(%out128) expected(%ref128) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<128x128xbf16>, tensor<128x128xbf16>
+  %l2_64 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%nr](%l2_64, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_prefill_l2order_o[%t64](%x, %w, %l2_64, %l2_64, %t64) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  check.expect.approximate actual(%l2_64) expected(%ref64) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<128x128xbf16>, tensor<128x128xbf16>
+  %l2_65 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%nr](%l2_65, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_prefill_l2order_o[%t65](%x, %w, %l2_65, %l2_65, %t65) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  check.expect.approximate actual(%l2_65) expected(%ref65) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<128x128xbf16>, tensor<128x128xbf16>
+  %l2_84 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%nr](%l2_84, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_prefill_l2order_o[%t84](%x, %w, %l2_84, %l2_84, %t84) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  check.expect.approximate actual(%l2_84) expected(%ref84) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<128x128xbf16>, tensor<128x128xbf16>
+  %l2_96 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%nr](%l2_96, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_prefill_l2order_o[%t96](%x, %w, %l2_96, %l2_96, %t96) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  check.expect.approximate actual(%l2_96) expected(%ref96) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<128x128xbf16>, tensor<128x128xbf16>
+  %l2_103 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%nr](%l2_103, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_prefill_l2order_o[%t103](%x, %w, %l2_103, %l2_103, %t103) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  check.expect.approximate actual(%l2_103) expected(%ref103) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<128x128xbf16>, tensor<128x128xbf16>
+  %l2_128 = check.generate.fill value(0.0) : tensor<128x128xbf16>
+  kernel.launch @test_fill_pseudo_bf16[%nr](%l2_128, %nr, %s3) : [index](tensor<128x128xbf16>, index, i32)
+  kernel.launch @test_prefill_l2order_o[%t128](%x, %w, %l2_128, %l2_128, %t128) : [index](tensor<128x256xbf16>, tensor<128x256xbf16>, tensor<128x128xbf16>, tensor<128x128xbf16>, index)
+  check.expect.approximate actual(%l2_128) expected(%ref128) atol(1.5e-1) rtol(1.5e-2) nan(different) : tensor<128x128xbf16>, tensor<128x128xbf16>
+  check.return
+}
+
+// Verify qwen_tts_r3_rope_sincos_cw matches sinf/cosf after BF16 rounding
+// across all 65,536 pairs: pos in [0..1023] and i in [0..63].
+check.case public @rope_sincos_cw_boundaries {
+  %bad = check.generate.fill value(1) : tensor<1xi32>
+  %zero = check.generate.fill value(0) : tensor<1xi32>
+  kernel.launch @test_rope_sincos_cw_bounds[](%bad) : [](tensor<1xi32>)
+  check.expect.equal actual(%bad) expected(%zero) : tensor<1xi32>
   check.return
 }

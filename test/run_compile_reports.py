@@ -38,6 +38,8 @@ def main():
     targets = [t.strip() for t in args.targets.split(",") if t.strip()]
 
     import_specs = [
+        ("r3_kernels", "program/model/r3_kernels.cxx",
+         ["--I=program/model", "--I=."]),
         ("commands", "program/model/commands.cxx",
          ["--I=program/model", "--I=."]),
         ("prepare", "program/service/speech/prepare.cxx",
@@ -67,11 +69,12 @@ def main():
     res = run([str(bin_dir / "loom-link"), "--mode=link",  # As the server.
                str(imported["commands"]),
                "--library=program/model/vector_math.loom",
+               f"--library={imported['r3_kernels']}",
                *(f"--root=@{root}" for root in roots),
                "--to=bc", f"--output={linked}"])
     if res.returncode != 0:
         sys.stderr.write(res.stdout + res.stderr)
-        raise SystemExit("link failed: program/model/vector_math.loom")
+        raise SystemExit("link failed: commands + vector_math.loom + r3_kernels.loom")
     imported["commands"] = linked
 
     jobs = []
@@ -90,12 +93,17 @@ def main():
         ("speech_complete_v2", "control"),
     ]
     if not args.skip_control:
-        for root, src in control_roots:
-            jobs.append(("control", root, "vm:core", "core", root, src))
+        for variant_type in (0, 1, 2):
+            for first_frames in (2, 8):
+                for root, src in control_roots:
+                    stem = f"{root}_v{variant_type}_f{first_frames}"
+                    jobs.append(("control", root, "vm:core",
+                                 f"core_v{variant_type}_f{first_frames}",
+                                 stem, src, (variant_type, first_frames)))
 
     def execute(job):
-        kind, root, target, tag, stem, src_name = job
-        if kind == "kernel":
+        if job[0] == "kernel":
+            kind, root, target, tag, stem, src_name = job
             src = imported[src_name]
             extra = []
             if target.startswith("amdgpu"):
@@ -103,10 +111,12 @@ def main():
             report = out / f"{stem}.json"
             artifact = out / f"{stem}.out"
         else:
+            kind, root, target, tag, stem, src_name, cfg = job
+            vt, ff = cfg
             src = imported[src_name]
-            extra = ["--config=tts.variant_type=0",
+            extra = [f"--config=tts.variant_type={vt}",
                      "--config=tts.model_size=0",
-                     "--config=tts.decode_first_frames=8"]
+                     f"--config=tts.decode_first_frames={ff}"]
             report = out / "control" / f"{stem}.json"
             artifact = out / "control" / f"{stem}.out"
             report.parent.mkdir(parents=True, exist_ok=True)

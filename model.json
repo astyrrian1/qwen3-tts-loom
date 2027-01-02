@@ -66,6 +66,13 @@
           ]
         },
         {
+          "path": "program/model/r3_kernels.cxx",
+          "format": "cxx",
+          "data": [
+            "program/model/model.h"
+          ]
+        },
+        {
           "path": "program/model/commands.cxx",
           "format": "cxx",
           "data": [

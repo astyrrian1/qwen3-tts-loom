@@ -9,6 +9,7 @@ dispatch_complete timing.
 
 import argparse
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -54,14 +55,40 @@ def main():
     for fixture in (ROOT / "test/loom/fixtures").glob("bench_work_*.npy"):
         shutil.copy2(fixture, fixture_dir / fixture.name)
     body = (ROOT / "test/loom/bench_kernels.loom").read_text()
-    merged = out_dir / "bench_merged.loom"
+    merged = out_dir / "bench_linked.loombc"
+    r3_imported = out_dir / "r3_kernels.loom"
     subprocess.run([
-        tool(args.loom_bin_dir, "loom-link"), "--mode=merge", str(imported),
-        str(ROOT / "program/model/vector_math.loom"), "--to=text",
+        tool(args.loom_bin_dir, "loom-import-cxx"),
+        str(ROOT / "program/model/r3_kernels.cxx"),
+        f"--I={ROOT / 'program/model'}",
+        f"--output={r3_imported}",
+    ], check=True, cwd=ROOT)
+    decls = {}
+    for match in re.finditer(
+        r"kernel\.launch @([A-Za-z0-9_]+)\(([^)]*)\)\s*:\s*\(([^)]*)\)", body
+    ):
+        sym, _, types = match.group(1), match.group(2), match.group(3)
+        if sym in decls:
+            continue
+        params = []
+        for idx, typ in enumerate(x.strip() for x in types.split(",") if x.strip()):
+            arg_t = "buffer" if typ.startswith("tensor<") else typ
+            params.append(f"%a{idx}: {arg_t}")
+        decls[sym] = f"kernel.decl @{sym}() launch({', '.join(params)})"
+    bench_cases = out_dir / "bench_kernels.loom"
+    bench_cases.write_text(
+        "\n".join(decls[k] for k in sorted(decls)) + "\n\n" + body
+    )
+    subprocess.run([
+        tool(args.loom_bin_dir, "loom-link"), "--mode=link",
+        str(bench_cases),
+        f"--library={imported}",
+        f"--library={r3_imported}",
+        f"--library={ROOT / 'program/model/vector_math.loom'}",
+        "--include-input-tests=true",
+        "--to=bc",
         f"--output={merged}",
     ], check=True, cwd=ROOT)
-    with merged.open("a") as file:
-        file.write("\n" + body + "\n")
 
     output_path = pathlib.Path(args.output)
     if not output_path.is_absolute():

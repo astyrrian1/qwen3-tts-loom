@@ -764,6 +764,52 @@ two devices differ: 67,200 and 71,040 samples. The cause was not traced. gfx1151
 took 3.4 s for these 2.96 s of audio, in one run that is no benchmark. The PCM
 was not compared with the W7900 results above.
 
+## Round 1–3 BF16 prefill & 16-WG attention (split `.cxx` library)
+
+`program/model/r3_kernels.cxx` extracts Round 1–3 BF16 prefill
+(`qwen_tts_r3_wmma_linear_wide_l2order`, `qwen_tts_r3_wmma_linear_wide_stream`,
+`qwen_tts_r3_wmma_linear_wide_m96`) and the 16-WG inline exact-split Cody-Waite
+1-`expf` decode attention (`qwen_tts_r3_qkv_rope_attn_decode_wave32` +
+`qwen_tts_r3_rope_sincos_cw`) into a separate `.cxx` library listed in
+`model.json` under `programs.source.libraries`.
+
+- **Why a separate `.cxx` library:** `loom-import-cxx` / bytecode tables are
+  bounded by `UINT16_MAX` (`65,535`) per module. Keeping these kernels in
+  `program/model/r3_kernels.cxx` (with `r3_`-prefixed private helpers avoiding symbol collisions with `model_math.h`) gives them an independent encoding-ID table,
+  while `linear.cxx` and `talker.cxx` call them through `[[loom::device,
+  loom::symbol(...)]]` declarations (cross-`.cxx` `[[loom::kernel]]` forward
+  declarations are rejected with `SYMBOL/003` / `LOWERING/059`).
+- **Variant guards:** `QWEN_TTS_PREFILL_VARIANT` defaults to `2` (`0`/`1`/`2`
+  valid; invalid values trigger `#error`) and `QWEN_TTS_ATTN_VARIANT` defaults
+  to `1` (`0`/`1` valid; invalid values trigger `#error`).
+
+### Strix Halo (`gfx1151`) timing caveats (`n = 3` interleaved `A-B-B-A` pairs)
+
+Historical fork measurements on preset `custom` (`pcm_bit_exact=true`,
+`42/42` GPU unit, `4/4` smoke):
+
+- **R1 (`var_a_prefill_l2order_65plus` vs pre-R1):** `long` TTFA median
+  `-7.53%`, mean `-6.832%`, `[min, max]` `[-8.836%, -4.129%]` (exact two-sided
+  median coverage for `n = 3` is `75%`, **not** a 95% CI), Student-`t` 95% CI
+  (`df = 2, t = 4.3027`) `[-12.868%, -0.796%]`. `medium` `[+1.861%, +3.089%]`,
+  `short` `[-1.308%, +2.615%]`.
+- **R3 (`r3_stream_m96_attn16` vs R1 `var_a`):** `long` TTFA `123.260 →
+  119.067 ms` (median pair delta `-2.563%`, mean `-3.543%`, `[min, max]`
+  `[-6.023%, -2.042%]`, **Student-`t` 95% CI `[-8.919%, +1.834%]` — crosses
+  `0%`**). `medium` `114.993 → 112.246 ms` (median `-2.388%`, `[min, max]`
+  `[-5.233%, -0.477%]`), `short` `111.671 → 109.973 ms` (median `-1.666%`,
+  `[min, max]` `[-5.580%, -1.103%]`). Steady `frame_ms` was neutral/noisy
+  (`short +0.165%`, `medium -0.736%`, `long +0.361%`).
+
+> **Important limitations:**
+> 1. Earlier fork summaries mislabeled `n = 3` `[min, max]` ranges as `CI95`.
+>    The true Student-`t` 95% CI for R3 `long` TTFA spans `0%`.
+> 2. Round 3 **bundles `QWEN_TTS_PREFILL_VARIANT=2` and
+>    `QWEN_TTS_ATTN_VARIANT=1` in one measurement** without isolating
+>    `ATTN_VARIANT=1` on `frame_ms`. Treat R3 as **underpowered (`n = 3`) and
+>    unisolated** pending an `n >= 6` interleaved GPU re-run isolating both
+>    levers.
+
 ## Remaining limits and follow-ups
 
 - **Base transcript-conditioned clone (ICL):** ABI 2 upload has no transcript
